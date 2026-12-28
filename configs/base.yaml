@@ -1,0 +1,10 @@
+seed: 42
+typecheck: true
+
+preprocessing:
+  image_size: 96
+  nm_per_pixel: 2.0
+
+hydra:
+  job:
+    chdir: false

@@ -1,0 +1,10 @@
+defaults:
+  - /schema/dataset/plb@_here_
+  - _self_
+
+root: /lu/tetyda/projects/GKW/PLB
+synthetic:
+  - synthetic_0.5_px_nm_400_by_400_px/dataset_03_20260706_N1000000
+  - synthetic_0.5_px_nm_400_by_400_px/dataset_03_20260703_N100000
+experimental_images: experimental_images/crop_2957
+experimental_metadata: experimental_images/data_summary_2957.csv

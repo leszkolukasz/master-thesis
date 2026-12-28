@@ -1,0 +1,8 @@
+defaults:
+  - /prepare_template@_here_
+  - base
+  - dataset: plb_dev
+  - storage: local
+  - _self_
+
+verify_checksums: true

@@ -1,0 +1,6 @@
+[submodule "external/PLB"]
+	path = external/PLB
+	url = git@github.com:center4ml/PLB.git
+[submodule "external/SPIRE"]
+	path = external/SPIRE
+	url = https://github.com/SzymonNowakowski/SPIRE.git
