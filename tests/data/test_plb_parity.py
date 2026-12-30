@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Iterator
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -12,10 +13,11 @@ import torch
 from loguru import logger
 from PIL import Image
 
-from src.data.datasets.experimental import ExperimentalDataset
+from src.data.datasets.experimental import ExperimentalDataset, read_experimental_records
 from src.data.datasets.synthetic import SyntheticDataset
-from src.data.transforms import evaluation_transform
+from src.data.types import SourceImage
 from src.schema import PrepareConfig
+from src.schema.data import PreprocessingConfig
 from tests.test_prepare import prepare_config
 
 MODE = os.environ.get("PLB_PARITY")
@@ -28,12 +30,17 @@ pytestmark = [
 
 
 if MODE in {"fixture", "real"}:
-    from plbregression import experimental_dataset as plb_tem
-    from plbregression.synthetic_dataset import SyntheticDataset as PLBSyntheticDataset
-    from plbregression.transforms import RandomRotatedShiftedCrop
-
+    from external.PLB.regression.src.plbregression import experimental_dataset as plb_tem
+    from external.PLB.regression.src.plbregression.synthetic_dataset import (
+        SyntheticDataset as PLBSyntheticDataset,
+    )
+    from external.PLB.regression.src.plbregression.transforms import RandomRotatedShiftedCrop
     from external.PLB.uvcgan.metrics.benchmark_data import center_crop
-    from integrations.plb.transforms import experimental_train_transform, synthetic_train_transform
+    from src.integrations.plb.transforms import (
+        evaluation_transform,
+        experimental_train_transform,
+        synthetic_train_transform,
+    )
 
 
 def write_fixture(root: Path) -> PrepareConfig:
@@ -118,7 +125,7 @@ def test_spire_images_and_parameters(config: PrepareConfig, training: bool) -> N
 
     for source in config.dataset.synthetic:
         directory = config.dataset.root / source
-        actual = SyntheticDataset(directory, transform)
+        actual = SyntheticDataset(directory=directory, transform=transform)
         reference = PLBSyntheticDataset(directory, transforms=plb_transforms, return_tensors=True)
         assert len(actual) == len(reference) > 0
 
@@ -138,9 +145,7 @@ def test_spire_images_and_parameters(config: PrepareConfig, training: bool) -> N
 
 
 @pytest.mark.parametrize("training", [False, True], ids=["center", "augmented"])
-def test_tem_filtering_and_images(
-    config: PrepareConfig, training: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_tem_filtering_and_images(config: PrepareConfig, training: bool) -> None:
     preprocessing = config.preprocessing
     dataset = config.dataset
     transform = (
@@ -148,12 +153,16 @@ def test_tem_filtering_and_images(
         if training
         else evaluation_transform(preprocessing)
     )
-    actual = ExperimentalDataset(dataset, preprocessing.image_size_nm, transform)
+    records = read_experimental_records(dataset, preprocessing.image_size_nm)
+    actual = ExperimentalDataset(
+        directory=dataset.root / dataset.experimental_images, records=records, transform=transform
+    )
     reference = plb_tem.ExperimentalDataset(
         image_dir=dataset.root / dataset.experimental_images,
         metadata_csv_path=dataset.root / dataset.experimental_metadata,
         target_nm=preprocessing.image_size_nm,
         target_px=preprocessing.image_size,
+        crop_transform=None if training else partial(center_crop, size=preprocessing.image_size),
         return_tensors=True,
     )
 
@@ -163,13 +172,6 @@ def test_tem_filtering_and_images(
         [row.pixels_per_nm for row in actual.records], reference.resolutions, rtol=1e-12
     )
 
-    if not training:
-        # PLB hardcodes a random crop in __getitem__. Use its benchmark crop for evaluation.
-        def centered_view(crop: RandomRotatedShiftedCrop, image: np.ndarray) -> np.ndarray:
-            return center_crop(image, crop.target_px)
-
-        monkeypatch.setattr(RandomRotatedShiftedCrop, "__call__", centered_view)
-
     for index in range(len(reference)):
         np.random.seed(index)
         image = reference[index]
@@ -178,3 +180,32 @@ def test_tem_filtering_and_images(
         torch.testing.assert_close(sample.image, image, rtol=0, atol=0, msg=sample.sample_id)
 
     logger.info("Matched {} TEM crops", len(actual))
+
+
+def test_center_crop() -> None:
+    image = np.arange(24, dtype=np.uint8).reshape(4, 6)
+    result = center_crop(image, 2)
+    assert result.dtype == np.uint8
+    np.testing.assert_array_equal(np.asarray(result), [[8, 9], [14, 15]])
+
+    with pytest.raises(ValueError):
+        center_crop(image, 5)
+
+
+def test_normalization_uses_full_byte_range() -> None:
+    image = np.full((3, 3), [8, 128, 200], dtype=np.uint8)
+    result = evaluation_transform(PreprocessingConfig(image_size=3, nm_per_pixel=2))(
+        SourceImage(pixels=image, pixels_per_nm=0.5)
+    )
+    torch.testing.assert_close(result, torch.tensor([[[8, 128, 200]]]).expand(1, 3, 3) / 255)
+
+
+def test_evaluation_rescales_before_cropping() -> None:
+    transform = evaluation_transform(PreprocessingConfig(image_size=2, nm_per_pixel=2))
+    image = np.arange(16, dtype=np.uint8).reshape(4, 4) * 2
+
+    native = transform(SourceImage(pixels=image, pixels_per_nm=0.5))
+    downsampled = transform(SourceImage(pixels=image, pixels_per_nm=1.0))
+
+    torch.testing.assert_close(native, torch.tensor([[[10, 12], [18, 20]]]) / 255)
+    torch.testing.assert_close(downsampled, torch.tensor([[[5, 9], [21, 25]]]) / 255)

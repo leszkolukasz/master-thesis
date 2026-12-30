@@ -3,7 +3,7 @@ name = "magisterka-ml"
 version = "0.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-  "i2i-eval",
+  "plbevaluation[extractors]",
   "hydra-core>=1.4.0rc3",
   "omegaconf>=2.4.1rc4",
   "loguru>=0.7",
@@ -34,18 +34,14 @@ select = ["E", "F", "I", "UP", "B"]
 ignore = ["F722"]
 
 [tool.ty.src]
-include = ["src", "tests", "packages"]
+include = ["src", "tests", "external/PLB/evaluation"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages"]
+testpaths = ["tests", "external/PLB/evaluation"]
 markers = ["integration"]
-pythonpath = ["external/PLB/regression/src"]
 
 [tool.ty.analysis]
-allowed-unresolved-imports = ["plbregression.**", "external.PLB.**"]
-
-[tool.uv.workspace]
-members = ["packages/i2i-eval"]
+allowed-unresolved-imports = ["external.PLB.**"]
 
 [tool.uv.sources]
-i2i-eval = { workspace = true }
+plbevaluation = { path = "external/PLB/evaluation", editable = true }

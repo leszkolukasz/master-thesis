@@ -29,6 +29,18 @@ For additional context on GRANA project, SPIRE and model architectures you can:
 - Follow explicit thesis decisions such as Lightning Trainer and separate Hydra entry points.
   If a pattern cannot transfer directly, explain the constraint and the necessary adaptation.
 
+## Reusing PLB code
+
+- Prefer importing self-contained PLB implementations. If useful logic is embedded in a
+  dataset or training loop, you may extract it into a reusable function on the user's PLB
+  branch. Check the active branch first and keep shared branches such as `main` untouched.
+- Keep PLB changes minimal and backward compatible. Preserve existing defaults and verify
+  behavior before and after extraction, including random draws and numerical conventions.
+- Use a thin typed adapter in `src/integrations/plb/` when the interfaces differ. Keep independent
+  implementations where the thesis studies the method itself or needs different behavior.
+- Preserve local submodule edits. The rule against committing or pushing without explicit
+  approval also applies to PLB and updates to the parent repository's submodule pointer.
+
 ## Development
 
 - Read [the architecture plan](docs/ARCHITECTURE.md) when working on infrastructure.
@@ -52,6 +64,10 @@ For additional context on GRANA project, SPIRE and model architectures you can:
   images and labels.
 - For multiple distinct return values, use a dataclass or `TypedDict` with named fields.
   Use protocols to describe interfaces shared by implementations.
+- Use keyword arguments when constructing project classes with multiple arguments. Always
+  name fields when constructing dataclasses and Pydantic models. Keep third-party calls
+  idiomatic. Apply this at call sites without changing constructor signatures.
+- For ordinary functions, pass obvious inputs positionally and name options at the call site.
 - For functions with more than three parameters, make options keyword-only with `*` or group
   related settings in a typed dataclass. Avoid forwarding untyped `**kwargs`.
 - Choose names that make sense at the point of use. Include units for physical quantities

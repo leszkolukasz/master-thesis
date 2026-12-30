@@ -2,6 +2,7 @@ defaults:
   - /schema/dataset/plb@_here_
   - _self_
 
+name: plb
 root: /lu/tetyda/projects/GKW/PLB
 synthetic:
   - synthetic_0.5_px_nm_400_by_400_px/dataset_03_20260706_N1000000

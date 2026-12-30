@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hydra.core.config_store import ConfigStore
 from omegaconf import MISSING
 
-from src.schema.data import DatasetConfig, PreprocessingConfig, StorageConfig
+from src.schema.data import DatasetConfig, ManifestConfig, PreprocessingConfig, StorageConfig
 
 
 @dataclass
@@ -19,6 +19,7 @@ class BaseConfig:
 
 @dataclass
 class PrepareConfig(BaseConfig):
+    manifest: ManifestConfig = MISSING
     verify_checksums: bool = MISSING
 
 

@@ -1,9 +1,25 @@
 """Single-channel samples in [0, 1] and original SPIRE labels."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
+import numpy as np
 from jaxtyping import Float32
+from numpy.typing import NDArray
 from torch import Tensor
+
+type GrayImage = NDArray[np.uint8]
+
+
+class SourceImage(NamedTuple):
+    """Grayscale source pixels and their sampling density before rescaling."""
+
+    pixels: GrayImage
+    pixels_per_nm: float
+
+
+type Transform = Callable[[SourceImage], Float32[Tensor, "1 H W"]]
 
 
 @dataclass(frozen=True)

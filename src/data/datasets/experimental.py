@@ -1,12 +1,13 @@
 import csv
+from collections.abc import Sequence
+from pathlib import Path
 from typing import cast
 
 import cv2
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
 from torch.utils.data import Dataset
 
-from src.data.transforms import GrayImage, SourceImage, Transform
-from src.data.types import ExperimentalSample
+from src.data.types import ExperimentalSample, GrayImage, SourceImage, Transform
 from src.schema.data import DatasetConfig
 
 
@@ -35,29 +36,39 @@ class ExperimentalMetadata(BaseModel):
         return min(self.width, self.height) / self.pixels_per_nm
 
 
-class ExperimentalDataset(Dataset[ExperimentalSample]):
-    """Index TEM crops whose shorter side is at least min_size_nm.
+def read_experimental_records(
+    dataset: DatasetConfig, min_size_nm: float
+) -> list[ExperimentalMetadata]:
+    """Validate all TEM metadata and keep crops that fit the physical field of view."""
+    path = dataset.root / dataset.experimental_metadata
+    records: list[ExperimentalMetadata] = []
 
-    Pass the original grayscale pixels and pixel density to the transform.
-    Keep the source micrograph ID alongside the transformed image.
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        for row in reader:
+            try:
+                record = ExperimentalMetadata.model_validate(row)
+            except ValueError as error:
+                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+
+            if record.short_side_nm >= min_size_nm:
+                records.append(record)
+
+    return records
+
+
+class ExperimentalDataset(Dataset[ExperimentalSample]):
+    """Read selected TEM crops in record order without further filtering.
+
+    Pass grayscale pixels and source pixel density to the transform and retain the micrograph ID.
     """
 
-    def __init__(self, dataset: DatasetConfig, min_size_nm: float, transform: Transform) -> None:
-        self.directory = dataset.root / dataset.experimental_images
+    def __init__(
+        self, directory: Path, records: Sequence[ExperimentalMetadata], transform: Transform
+    ) -> None:
+        self.directory = directory
+        self.records = records
         self.transform = transform
-        self.records: list[ExperimentalMetadata] = []
-
-        path = dataset.root / dataset.experimental_metadata
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(stream)
-            for row in reader:
-                try:
-                    record = ExperimentalMetadata.model_validate(row)
-                except ValueError as error:
-                    raise ValueError(f"{path}:{reader.line_num}: {error}") from error
-
-                if record.short_side_nm >= min_size_nm:
-                    self.records.append(record)
 
     def __len__(self) -> int:
         return len(self.records)
@@ -69,5 +80,7 @@ class ExperimentalDataset(Dataset[ExperimentalSample]):
         if image is None:
             raise OSError(f"Cannot read TEM image {path}")
 
-        tensor = self.transform(SourceImage(cast(GrayImage, image), record.pixels_per_nm))
-        return ExperimentalSample(record.filename, record.raw_png, tensor)
+        tensor = self.transform(
+            SourceImage(pixels=cast(GrayImage, image), pixels_per_nm=record.pixels_per_nm)
+        )
+        return ExperimentalSample(sample_id=record.filename, raw_png=record.raw_png, image=tensor)

@@ -54,7 +54,7 @@ def test_manifest(tmp_path: Path) -> None:
 
 def test_nested_progress_after_failure() -> None:
     with pytest.raises(RuntimeError), log_step("Preparing"):
-        for _ in track([1], "Reading"):
+        for _ in track(sequence=[1], description="Reading"):
             raise RuntimeError
     with log_step("Retry"):
-        assert list(track([1, 2], "Reading")) == [1, 2]
+        assert list(track(sequence=[1, 2], description="Reading")) == [1, 2]

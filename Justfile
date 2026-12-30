@@ -1,11 +1,8 @@
 set positional-arguments
 
-# Expose the pinned source without installing PLB’s conflicting torch requirements.
-export PYTHONPATH := justfile_directory() / "external/PLB/regression/src" + ":" + env("PYTHONPATH", "")
-
 format:
-    uv run ruff check --fix .
-    uv run ruff format .
+    uv run ruff check --fix . external/PLB/evaluation
+    uv run ruff format . external/PLB/evaluation
 
 check:
     uv run ty check
@@ -14,8 +11,8 @@ test:
     uv run python -m pytest
 
 ci:
-    uv run ruff check .
-    uv run ruff format --check .
+    uv run ruff check . external/PLB/evaluation
+    uv run ruff format --check . external/PLB/evaluation
     just check
     just test
 
@@ -29,7 +26,7 @@ prepare *args:
     uv run python -m src.scripts.prepare "$@"
 
 test-plb:
-    PLB_PARITY=fixture uv run python -m pytest -s tests/data/test_plb_parity.py -m integration
+    PLB_PARITY=fixture uv run python -m pytest -s tests/data/test_plb_parity.py tests/test_mmd_parity.py tests/test_plb_extractors.py -m integration
 
 test-plb-real:
-    PLB_PARITY=real uv run python -m pytest -s tests/data/test_plb_parity.py -m integration
+    PLB_PARITY=real uv run python -m pytest -s tests/data/test_plb_parity.py tests/test_mmd_parity.py tests/test_plb_extractors.py -m integration

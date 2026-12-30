@@ -1,4 +1,5 @@
 from dataclasses import fields
+from math import isfinite
 from pathlib import Path
 from typing import Self
 
@@ -13,8 +14,7 @@ from pydantic import (
 )
 from torch.utils.data import Dataset
 
-from src.data.transforms import SourceImage, Transform
-from src.data.types import CrystalParameters, SyntheticSample
+from src.data.types import CrystalParameters, SourceImage, SyntheticSample, Transform
 
 
 class SyntheticMetadata(BaseModel):
@@ -60,9 +60,9 @@ class SyntheticDataset(Dataset[SyntheticSample]):
 
         # Match columns by name because SPIRE may store them in a different order.
         columns = self.metadata.params_list
-        self.parameter_column_indices = [
-            columns.index(field.name) for field in fields(CrystalParameters)
-        ]
+        self.parameter_columns = {
+            field.name: columns.index(field.name) for field in fields(CrystalParameters)
+        }
 
         self.images: list[np.memmap] = []
         self.params: list[np.memmap] = []
@@ -97,12 +97,15 @@ class SyntheticDataset(Dataset[SyntheticSample]):
         file_index, index_in_file = divmod(index, self.metadata.n_images_per_file)
         image = self.images[file_index][index_in_file]
 
-        params = self.params[file_index][index_in_file, self.parameter_column_indices]
-        if not np.isfinite(params).all():
+        parameter_row = self.params[file_index][index_in_file]
+        parameters = {
+            name: float(parameter_row[column]) for name, column in self.parameter_columns.items()
+        }
+        if not all(isfinite(value) for value in parameters.values()):
             raise ValueError(f"Invalid parameters at {index}")
 
         return SyntheticSample(
-            f"{self.directory.name}:{file_index}:{index_in_file}",
-            self.transform(SourceImage(image, self.pixels_per_nm)),
-            CrystalParameters(*map(float, params)),
+            sample_id=f"{self.directory.name}:{file_index}:{index_in_file}",
+            image=self.transform(SourceImage(pixels=image, pixels_per_nm=self.pixels_per_nm)),
+            parameters=CrystalParameters(**parameters),
         )

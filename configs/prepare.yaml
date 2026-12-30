@@ -6,3 +6,13 @@ defaults:
   - _self_
 
 verify_checksums: true
+
+manifest:
+  name: ${dataset.name}_v1
+  experimental:
+    train: 0.70
+    validation: 0.15
+    test: 0.15
+  synthetic:
+    train: dataset_03_20260706_N1000000
+    validation: dataset_03_20260703_N100000

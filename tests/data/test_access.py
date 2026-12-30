@@ -5,13 +5,21 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from jaxtyping import Float32
 from PIL import Image
+from torchvision.transforms import ToTensor
 
-from src.data.datasets.experimental import ExperimentalDataset
+from src.data.datasets.experimental import ExperimentalDataset, read_experimental_records
 from src.data.datasets.synthetic import SyntheticDataset
-from src.data.transforms import SourceImage, center_crop, evaluation_transform
-from src.schema.data import PreprocessingConfig
+from src.data.types import SourceImage
+from src.utils import runtime_check
 from tests.test_prepare import prepare_config
+
+
+@runtime_check
+def tensor_only(source: SourceImage) -> Float32[torch.Tensor, "1 H W"]:
+    """Isolate reader tests from the private PLB preprocessing code."""
+    return ToTensor()(source.pixels.copy())
 
 
 def test_synthetic_shards(tmp_path: Path) -> None:
@@ -30,7 +38,7 @@ def test_synthetic_shards(tmp_path: Path) -> None:
             tmp_path / f"params_{i}.npy", np.array([[3, 2, -1, 4, 0.25, 70 + i]], dtype=np.float32)
         )
 
-    dataset = SyntheticDataset(tmp_path, evaluation_transform(PreprocessingConfig(2, 2)))
+    dataset = SyntheticDataset(directory=tmp_path, transform=tensor_only)
     assert len(dataset) == 2
     assert dataset[0].image.max() == 0
     sample = pickle.loads(pickle.dumps(dataset))[1]
@@ -44,7 +52,7 @@ def test_synthetic_shards(tmp_path: Path) -> None:
 
     np.save(tmp_path / "params_1.npy", np.zeros((2, 6), dtype=np.float32))
     with pytest.raises(ValueError, match="parameter layout"):
-        SyntheticDataset(tmp_path, evaluation_transform(PreprocessingConfig(2, 2)))
+        SyntheticDataset(directory=tmp_path, transform=tensor_only)
 
 
 def test_tem_physical_filter(tmp_path: Path) -> None:
@@ -57,23 +65,13 @@ def test_tem_physical_filter(tmp_path: Path) -> None:
     )
 
     dataset = ExperimentalDataset(
-        config.dataset,
-        config.preprocessing.image_size_nm,
-        evaluation_transform(config.preprocessing),
+        directory=directory,
+        records=read_experimental_records(config.dataset, config.preprocessing.image_size_nm),
+        transform=tensor_only,
     )
     assert len(dataset) == 1
     assert dataset[0].raw_png == "source.png"
-    assert torch.equal(dataset[0].image, torch.ones((1, 2, 2)))
-
-
-def test_center_crop() -> None:
-    image = np.arange(24, dtype=np.uint8).reshape(4, 6)
-    result = center_crop(image, 2)
-    assert result.dtype == np.uint8
-    np.testing.assert_array_equal(np.asarray(result), [[8, 9], [14, 15]])
-
-    with pytest.raises(ValueError):
-        center_crop(image, 5)
+    assert torch.equal(dataset[0].image, torch.ones((1, 8, 8)))
 
 
 def test_full_dataset_config() -> None:
@@ -115,17 +113,7 @@ def test_invalid_tem_metadata(tmp_path: Path, field: str, value: str) -> None:
 
     # Invalid records must fail even when the crop would be too small to keep.
     with pytest.raises(ValueError, match=r"(?s)metadata\.csv:2.*" + field):
-        ExperimentalDataset(
-            config.dataset,
-            config.preprocessing.image_size_nm,
-            evaluation_transform(config.preprocessing),
-        )
-
-
-def test_normalization_uses_full_byte_range() -> None:
-    image = np.full((3, 3), [8, 128, 200], dtype=np.uint8)
-    result = evaluation_transform(PreprocessingConfig(3, 2))(SourceImage(image, 0.5))
-    torch.testing.assert_close(result, torch.tensor([[[8, 128, 200]]]).expand(1, 3, 3) / 255)
+        read_experimental_records(config.dataset, config.preprocessing.image_size_nm)
 
 
 @pytest.mark.parametrize(
@@ -152,15 +140,4 @@ def test_invalid_spire_metadata(tmp_path: Path, field: str, value: object) -> No
     (tmp_path / "metadata.json").write_text(json.dumps(metadata))
 
     with pytest.raises(ValueError, match=r"(?s)metadata\.json.*" + field):
-        SyntheticDataset(tmp_path, evaluation_transform(PreprocessingConfig(2, 2)))
-
-
-def test_evaluation_rescales_before_cropping() -> None:
-    transform = evaluation_transform(PreprocessingConfig(image_size=2, nm_per_pixel=2))
-    image = np.arange(16, dtype=np.uint8).reshape(4, 4) * 2
-
-    native = transform(SourceImage(image, pixels_per_nm=0.5))
-    downsampled = transform(SourceImage(image, pixels_per_nm=1.0))
-
-    torch.testing.assert_close(native, torch.tensor([[[10, 12], [18, 20]]]) / 255)
-    torch.testing.assert_close(downsampled, torch.tensor([[[5, 9], [21, 25]]]) / 255)
+        SyntheticDataset(directory=tmp_path, transform=tensor_only)

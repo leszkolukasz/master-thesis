@@ -2,6 +2,7 @@ defaults:
   - /schema/dataset/plb@_here_
   - _self_
 
+name: plb_dev
 root: data/raw/plb
 synthetic:
   - synthetic/dataset_03_20260706_N1000000

@@ -1,13 +1,14 @@
 import hashlib
 import json
+from pathlib import Path
 
 import hydra
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
-from src.data.datasets.experimental import ExperimentalDataset
+from src.data.datasets.experimental import ExperimentalDataset, read_experimental_records
 from src.data.datasets.synthetic import SyntheticDataset
-from src.data.transforms import evaluation_transform
+from src.data.manifests import load_experimental_splits, save_manifest
 from src.schema import PrepareConfig, register_configs
 from src.utils import setup_logging
 from src.utils.progress import log_step, track
@@ -27,7 +28,7 @@ def validate_dataset(config: PrepareConfig) -> int:
     if not isinstance(entries, dict) or not entries:
         raise ValueError(f"Missing file checksums in {manifest}")
 
-    for name in track(sorted(entries), "Checking files"):
+    for name in track(sequence=sorted(entries), description="Checking files"):
         path = (root / name).resolve()
         if not path.is_relative_to(root) or not path.is_file():
             raise ValueError(f"Missing or invalid file: {name}")
@@ -45,6 +46,8 @@ register_configs()
 
 @hydra.main(config_path="../../configs", config_name="prepare")
 def main(cfg: DictConfig) -> None:
+    from src.integrations.plb.transforms import evaluation_transform
+
     config = OmegaConf.to_object(cfg)
     if not isinstance(config, PrepareConfig):
         raise TypeError("Expected PrepareConfig")
@@ -56,28 +59,50 @@ def main(cfg: DictConfig) -> None:
 
     if dataset.download_manifest is not None:
         with log_step("Validating PLB download"):
-            count = validate_dataset(config)
-            logger.info("Checked {} files under {}", count, dataset.root)
+            checked_file_count = validate_dataset(config)
+            logger.info("Checked {} files under {}", checked_file_count, dataset.root)
 
     with log_step("Checking SPIRE and TEM inputs"):
-        for location in dataset.synthetic:
+        synthetic_sample_counts: dict[Path, int] = {}
+        for synthetic_directory in dataset.synthetic:
             synthetic = SyntheticDataset(
-                dataset.root / location,
-                transform,
+                directory=dataset.root / synthetic_directory,
+                transform=transform,
             )
+            synthetic_sample_counts[synthetic_directory] = len(synthetic)
             logger.info(
                 "{} samples in {}, first image {}",
                 len(synthetic),
-                location,
+                synthetic_directory,
                 synthetic[0].image.shape,
             )
 
-        experimental = ExperimentalDataset(dataset, config.preprocessing.image_size_nm, transform)
+        experimental_records = read_experimental_records(
+            dataset, config.preprocessing.image_size_nm
+        )
+        experimental = ExperimentalDataset(
+            directory=dataset.root / dataset.experimental_images,
+            records=experimental_records,
+            transform=transform,
+        )
         if not len(experimental):
             raise ValueError("No eligible TEM images")
 
         logger.info(
             "{} eligible TEM images, first image {}", len(experimental), experimental[0].image.shape
+        )
+
+    with log_step("Preparing experiment manifest"):
+        manifest_directory = save_manifest(
+            config,
+            experimental_records=experimental_records,
+            synthetic_sample_counts=synthetic_sample_counts,
+        )
+        experimental_splits = load_experimental_splits(manifest_directory, dataset)
+        logger.info(
+            "Verified {} with TEM counts {}",
+            manifest_directory,
+            {split: len(samples) for split, samples in experimental_splits.items()},
         )
 
 
