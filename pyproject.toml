@@ -3,7 +3,7 @@ name = "magisterka-ml"
 version = "0.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-  "plbevaluation[extractors]",
+  "plbevaluation",
   "hydra-core>=1.4.0rc3",
   "omegaconf>=2.4.1rc4",
   "loguru>=0.7",

@@ -484,7 +484,7 @@ dependencies = [
     { name = "opencv-python-headless" },
     { name = "pandas" },
     { name = "pillow" },
-    { name = "plbevaluation", extra = ["extractors"] },
+    { name = "plbevaluation" },
     { name = "pydantic" },
     { name = "rich" },
     { name = "scipy" },
@@ -512,7 +512,7 @@ requires-dist = [
     { name = "opencv-python-headless", specifier = "==4.13.0.92" },
     { name = "pandas", specifier = ">=3.1.2" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "plbevaluation", extras = ["extractors"], editable = "external/PLB/evaluation" },
+    { name = "plbevaluation", editable = "external/PLB/evaluation" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "rich", specifier = ">=13" },
     { name = "scipy", specifier = ">=1.18.1" },
@@ -957,12 +957,8 @@ source = { editable = "external/PLB/evaluation" }
 dependencies = [
     { name = "beartype" },
     { name = "jaxtyping" },
-    { name = "torch" },
-]
-
-[package.optional-dependencies]
-extractors = [
     { name = "timm" },
+    { name = "torch" },
     { name = "torchvision" },
 ]
 
@@ -970,11 +966,10 @@ extractors = [
 requires-dist = [
     { name = "beartype", specifier = ">=0.20" },
     { name = "jaxtyping", specifier = ">=0.3" },
-    { name = "timm", marker = "extra == 'extractors'", specifier = ">=1.0" },
+    { name = "timm", specifier = ">=1.0" },
     { name = "torch", specifier = ">=2.6" },
-    { name = "torchvision", marker = "extra == 'extractors'", specifier = ">=0.21" },
+    { name = "torchvision", specifier = ">=0.21" },
 ]
-provides-extras = ["extractors"]
 
 [[package]]
 name = "pluggy"

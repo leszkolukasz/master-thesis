@@ -26,11 +26,11 @@ To skrót jednej ścieżki przez projekt. W kroku 2 występują też straty obra
 
 ## 1. Skąd biorą się obrazy i etykiety? · 10 min
 
-Zacznij od [losowania parametrów](../external/PLB/spire_data_generation/diamond_generate_dataset.py#L94). Funkcja `get_image_params` wybiera rozmiar komórki, udział objętościowy kanału, kierunek oraz położenie skrawka. [Klient SPIRE](../external/PLB/spire_data_generation/spirepy_client.py#L28) wysyła żądanie do symulatora. Na tym etapie wystarczy znać wejście i wyjście tej funkcji.
+Zacznij od [losowania parametrów](../external/PLB/spire/diamond_generate_dataset.py#L94). Funkcja `get_image_params` wybiera rozmiar komórki, udział objętościowy kanału, kierunek oraz położenie skrawka. [Klient SPIRE](../external/PLB/spire/spirepy_client.py#L28) wysyła żądanie do symulatora. Na tym etapie wystarczy znać wejście i wyjście tej funkcji.
 
-Przejdź do [zapisu wyników](../external/PLB/spire_data_generation/diamond_generate_dataset.py#L187). Wiersz o indeksie i w `images_0.npy` odpowiada wierszowi i w `params_0.npy`. Kolejność parametrów opisuje `metadata.json`. [SyntheticDataset](../external/PLB/regression/src/plbregression/synthetic_dataset.py#L60) otwiera pliki przez mapowanie pamięci, odnajduje próbkę i stosuje transformacje.
+Przejdź do [zapisu wyników](../external/PLB/spire/diamond_generate_dataset.py#L187). Wiersz o indeksie i w `images_0.npy` odpowiada wierszowi i w `params_0.npy`. Kolejność parametrów opisuje `metadata.json`. [SyntheticDataset](../external/PLB/regression/src/plbregression/synthetic_dataset.py#L60) otwiera pliki przez mapowanie pamięci, odnajduje próbkę i stosuje transformacje.
 
-Po stronie mikroskopu [notebooki PLB_detection](../external/PLB/PLB_detection/) służą do wykrywania struktur, wycinania fragmentów i tworzenia zestawień. Zwróć uwagę na dwie klasy w tym samym pliku.
+Po stronie mikroskopu [notebooki detection](../external/PLB/detection/) służą do wykrywania struktur, wycinania fragmentów i tworzenia zestawień. Zwróć uwagę na dwie klasy w tym samym pliku.
 
 - [ExperimentalDataset](../external/PLB/regression/src/plbregression/experimental_dataset.py#L17) dostarcza obrazy bez etykiet geometrycznych. Korzysta z niego GAN.
 - [ExperimentalDatasetWithParameters](../external/PLB/regression/src/plbregression/experimental_dataset.py#L107) czyta też opis eksperta. Zwraca obraz, parametry i nazwę próbki.
@@ -47,7 +47,7 @@ Weź przykład z komórką 80 nm, udziałem 0,25 i kierunkiem (−6, 5, 6). Prze
 
 Kierunek jest jednym celem opisanym trzema składowymi. Dwie pozostałe liczby są skalarami. [ParamsNormalizer](../external/PLB/regression/src/plbregression/transforms.py#L125) przelicza skalary do skali treningowej. Dla batcha B typowy kształt obrazów po wycięciu to [B, 1, 96, 96], a etykiet [B, 5].
 
-Otwórz [test 48 symetrii](../external/PLB/tests/test_crystallographic_direction.py#L41), a potem [kanonizację](../external/PLB/uvcgan/metrics/crystallographic_direction.py#L20). To najlepszy krótki przykład tego, jak geometria problemu wpływa na kod.
+Otwórz [test 48 symetrii](../external/PLB/uvcgan/tests/test_crystallographic_direction.py#L41), a potem [kanonizację](../external/PLB/uvcgan/metrics/crystallographic_direction.py#L20). To najlepszy krótki przykład tego, jak geometria problemu wpływa na kod.
 
 ## 3. Jak nauczyć regresor bez GAN-a? · 15 min
 
@@ -97,7 +97,7 @@ zgodność parametrów     R(S)         ↔ R(F(G(S)))
 
 Prześledź [zamrożenie R](../external/PLB/uvcgan/models/cycle_in_prediction_space_wrapper.py#L28), [wywołanie R na obu obrazach](../external/PLB/uvcgan/models/cycle_in_prediction_space_wrapper.py#L119), [rozdzielenie strat](../external/PLB/uvcgan/losses/hybrid_cycle_consistency_loss.py#L12) i [podział na skalary oraz kierunek](../external/PLB/uvcgan/losses/cycle_in_parameter_space_loss.py#L21). Zamrożenie wag R nadal pozwala gradientowi przejść przez R do generatorów.
 
-Dopiero teraz zajrzyj do [skryptu eksperymentów](../external/PLB/run_sequence_of_7_experiments.sh#L22). Pierwsze dwa wywołania zmieniają wagę zgodności parametrów z 8 na 16. Do porównania po 1500 epokach pierwszy przebieg zapisuje dodatkowy stan. Skrypt nadpisuje wartości domyślne z [create_config](../external/PLB/uvcgan/train/cyclegan_synthetic2real.py#L336).
+Dopiero teraz zajrzyj do [skryptu eksperymentów](../external/PLB/uvcgan/scripts/run_sequence_of_7_experiments.sh#L22). Pierwsze dwa wywołania zmieniają wagę zgodności parametrów z 8 na 16. Do porównania po 1500 epokach pierwszy przebieg zapisuje dodatkowy stan. Skrypt nadpisuje wartości domyślne z [create_config](../external/PLB/uvcgan/train/cyclegan_synthetic2real.py#L336).
 
 ## 6. Dwie drogi od TEM do parametrów · 10 min
 
@@ -133,7 +133,7 @@ Poniższy podział wynika z historii commitów do 9a2da49. Git pokazuje autorstw
 
 | Osoba według Git | Widoczny wkład | Od czego zacząć rozmowę |
 |---|---|---|
-| Anna Sliwinska | Notebooki w [PLB_detection](../external/PLB/PLB_detection/), w tym wycinanie obrazów i zestawienie danych | Jak wycinki powiązać ze źródłowymi mikrografami? |
+| Anna Sliwinska | Notebooki w [detection](../external/PLB/detection/), w tym wycinanie obrazów i zestawienie danych | Jak wycinki powiązać ze źródłowymi mikrografami? |
 | Marek Bukowicki | Pierwszy generator danych, klient SPIRE, losowanie położenia skrawka, regresja na symulacjach i obrazach hiperrealistycznych | Jak dobierano zakresy parametrów i tła? |
 | Szymon Nowakowski | Trening UVCGAN, rozwój regresji, metryki, porównywanie checkpointów, testy i serie eksperymentów | Który zestaw generatorów, regresora i metryk odtwarza wynik referencyjny? |
 
