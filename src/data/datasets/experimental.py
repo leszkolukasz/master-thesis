@@ -1,13 +1,15 @@
 import csv
-from collections.abc import Sequence
+import hashlib
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import cast
 
 import cv2
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
 from torch.utils.data import Dataset
 
-from src.data.types import ExperimentalSample, GrayImage, SourceImage, Transform
+from src.data.types import BackgroundSample, ExperimentalSample, GrayImage, SourceImage, Transform
 from src.schema.data import DatasetConfig
 
 
@@ -36,31 +38,82 @@ class ExperimentalMetadata(BaseModel):
         return min(self.width, self.height) / self.pixels_per_nm
 
 
-def read_experimental_records(
-    dataset: DatasetConfig, min_size_nm: float
-) -> list[ExperimentalMetadata]:
-    """Validate all TEM metadata and keep crops that fit the physical field of view."""
-    path = dataset.root / dataset.experimental_metadata
-    records: list[ExperimentalMetadata] = []
+class BackgroundMetadata(BaseModel):
+    """Describe a TEM background from one of the merged PLB exports."""
 
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False, str_strip_whitespace=True)
+
+    filename: str = Field(min_length=1)
+    fileset: str = Field(min_length=1)  # Original collection before merging.
+    original_filename: str = Field(min_length=1)  # Crop name, not a verified micrograph ID.
+    pixels_per_nm: float = Field(alias="resolution_px_nm", gt=0)
+    width: PositiveInt
+    height: PositiveInt
+
+
+def _read_records[T: BaseModel](path: Path, model: type[T]) -> Iterator[T]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         for row in reader:
             try:
-                record = ExperimentalMetadata.model_validate(row)
+                yield model.model_validate(row)
             except ValueError as error:
                 raise ValueError(f"{path}:{reader.line_num}: {error}") from error
 
-            if record.short_side_nm >= min_size_nm:
-                records.append(record)
 
-    return records
+def _read_source(directory: Path, record: ExperimentalMetadata | BackgroundMetadata) -> SourceImage:
+    path = directory / record.filename
+    image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        raise OSError(f"Cannot read TEM image {path}")
+
+    return SourceImage(pixels=cast(GrayImage, image), pixels_per_nm=record.pixels_per_nm)
+
+
+def read_experimental_records(
+    dataset: DatasetConfig, min_size_nm: float
+) -> list[ExperimentalMetadata]:
+    """Validate all TEM metadata and keep crops that fit the physical field of view."""
+    records = _read_records(dataset.root / dataset.experimental_metadata, ExperimentalMetadata)
+    return [record for record in records if record.short_side_nm >= min_size_nm]
+
+
+def read_background_records(dataset: DatasetConfig, min_size_nm: float) -> list[BackgroundMetadata]:
+    """Keep the first eligible copy of each grayscale background in CSV order.
+
+    Deduplicate based on pixel hash. Keep images that fit the physical field of view.
+    Use decoded sizes because the merged PLB export swaps the dimensions of two files
+    with the same original filename.
+    """
+    directory = dataset.root / dataset.background_images
+    records = _read_records(dataset.root / dataset.background_metadata, BackgroundMetadata)
+    unique: dict[tuple[int, int, bytes], BackgroundMetadata] = {}
+    filenames: set[str] = set()
+
+    for record in records:
+        if record.filename in filenames:
+            raise ValueError(f"Duplicate background filename: {record.filename}")
+        filenames.add(record.filename)
+
+        pixels = _read_source(directory, record).pixels
+        height, width = pixels.shape
+        if (height, width) != (record.height, record.width):
+            logger.warning("Using decoded dimensions {}x{} for {}", width, height, record.filename)
+            record = record.model_copy(update={"width": width, "height": height})
+
+        if min(width, height) / record.pixels_per_nm < min_size_nm:
+            continue
+
+        key = (height, width, hashlib.sha256(pixels.tobytes()).digest())
+        unique.setdefault(key, record)
+
+    return list(unique.values())
 
 
 class ExperimentalDataset(Dataset[ExperimentalSample]):
-    """Read selected TEM crops in record order without further filtering.
+    """Read selected TEM crops in record order.
 
-    Pass grayscale pixels and source pixel density to the transform and retain the micrograph ID.
+    Filtering happen in read_experimental_records before sampling.
     """
 
     def __init__(
@@ -75,12 +128,27 @@ class ExperimentalDataset(Dataset[ExperimentalSample]):
 
     def __getitem__(self, index: int) -> ExperimentalSample:
         record = self.records[index]
-        path = self.directory / record.filename
-        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-        if image is None:
-            raise OSError(f"Cannot read TEM image {path}")
-
-        tensor = self.transform(
-            SourceImage(pixels=cast(GrayImage, image), pixels_per_nm=record.pixels_per_nm)
-        )
+        tensor = self.transform(_read_source(self.directory, record))
         return ExperimentalSample(sample_id=record.filename, raw_png=record.raw_png, image=tensor)
+
+
+class BackgroundDataset(Dataset[BackgroundSample]):
+    """Read selected TEM crops in record order.
+
+    Filtering and deduplication happen in read_background_records before sampling.
+    """
+
+    def __init__(
+        self, directory: Path, records: Sequence[BackgroundMetadata], transform: Transform
+    ) -> None:
+        self.directory = directory
+        self.records = records
+        self.transform = transform
+
+    def __len__(self) -> int:
+        return len(self.records)
+
+    def __getitem__(self, index: int) -> BackgroundSample:
+        record = self.records[index]
+        tensor = self.transform(_read_source(self.directory, record))
+        return BackgroundSample(sample_id=record.filename, image=tensor)

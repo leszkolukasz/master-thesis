@@ -9,3 +9,5 @@ synthetic:
   - synthetic_0.5_px_nm_400_by_400_px/dataset_03_20260703_N100000
 experimental_images: experimental_images/crop_2957
 experimental_metadata: experimental_images/data_summary_2957.csv
+background_images: background_images_573_files/573_files
+background_metadata: background_images_573_files/merged_annotations.csv

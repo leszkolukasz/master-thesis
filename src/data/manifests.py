@@ -5,6 +5,7 @@ import hashlib
 import io
 import random
 from collections import Counter
+from collections.abc import Callable, Sequence
 from itertools import accumulate
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,11 +13,17 @@ from typing import Literal
 
 from pydantic import BaseModel, PositiveInt
 
-from src.data.datasets.experimental import ExperimentalMetadata, read_experimental_records
+from src.data.datasets.experimental import (
+    BackgroundMetadata,
+    ExperimentalMetadata,
+    read_background_records,
+    read_experimental_records,
+)
 from src.schema import PrepareConfig
 from src.schema.data import DatasetConfig, SplitRatios
 
 type Split = Literal["train", "validation", "test"]
+type BackgroundSplits = dict[Split, list[BackgroundMetadata]]
 type ExperimentalSplits = dict[Split, list[ExperimentalMetadata]]
 
 
@@ -26,17 +33,24 @@ class SyntheticSource(BaseModel):
     metadata_sha256: str
 
 
+class ImageSplitManifest(BaseModel):
+    """Describe the requested split and the actual image counts after filtering."""
+
+    target_ratios: SplitRatios
+    image_counts: dict[Split, PositiveInt]
+    split_csv_sha256: str  # Exact CSV bytes, including row order.
+    eligible_metadata_sha256: str  # Validated source metadata sorted by filename.
+
+
 class Manifest(BaseModel):
-    """Describe a frozen partition independently of the machine's dataset root."""
+    """Freeze each dataset's partition independently of its location on disk."""
 
     name: str
     seed: int
     min_size_nm: float
-    ratios: SplitRatios
-    experimental_counts: dict[Split, PositiveInt]
-    assignments_sha256: str
-    records_sha256: str
-    download_sha256: str | None
+    download_manifest_sha256: str | None
+    experimental: ImageSplitManifest
+    backgrounds: ImageSplitManifest
     synthetic: dict[str, SyntheticSource]
 
 
@@ -84,7 +98,51 @@ def split_experimental(
     return splits
 
 
-def _experimental_records_digest(records: list[ExperimentalMetadata]) -> str:
+def split_backgrounds(
+    records: list[BackgroundMetadata], ratios: SplitRatios, seed: int
+) -> BackgroundSplits:
+    """Shuffle unique backgrounds independently of TEM, keeping all splits nonempty."""
+    if len(records) < 3:
+        raise ValueError("Need at least three distinct backgrounds")
+
+    shuffled = sorted(records, key=lambda record: record.filename)
+    random.Random(f"backgrounds:{seed}").shuffle(shuffled)
+    train_end = max(1, min(round(len(shuffled) * ratios.train), len(shuffled) - 2))
+    test_start = max(
+        train_end + 1, min(round(len(shuffled) * (1 - ratios.test)), len(shuffled) - 1)
+    )
+
+    return {
+        "train": shuffled[:train_end],
+        "validation": shuffled[train_end:test_start],
+        "test": shuffled[test_start:],
+    }
+
+
+def _experimental_csv(splits: ExperimentalSplits) -> bytes:
+    csv_buffer = io.StringIO(newline="")
+    writer = csv.writer(csv_buffer, lineterminator="\n")
+    writer.writerow(["filename", "raw_png", "split"])
+    for split, split_records in splits.items():
+        writer.writerows((record.filename, record.raw_png, split) for record in split_records)
+    return csv_buffer.getvalue().encode()
+
+
+def _background_csv(splits: BackgroundSplits) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["filename", "split", "pixels_per_nm", "width", "height"])
+    for split, records in splits.items():
+        for record in records:
+            writer.writerow(
+                [record.filename, split, record.pixels_per_nm, record.width, record.height]
+            )
+    return buffer.getvalue().encode()
+
+
+def _eligible_metadata_digest(
+    records: Sequence[ExperimentalMetadata | BackgroundMetadata],
+) -> str:
     if len({record.filename for record in records}) != len(records):
         raise ValueError("Duplicate TEM filename")
 
@@ -104,6 +162,7 @@ def save_manifest(
     config: PrepareConfig,
     *,
     experimental_records: list[ExperimentalMetadata],
+    background_records: list[BackgroundMetadata],
     synthetic_sample_counts: dict[Path, int],
 ) -> Path:
     """Publish a complete manifest atomically. Reuse an existing version only if identical.
@@ -111,20 +170,11 @@ def save_manifest(
     Args:
         config: Preparation settings and input and output paths.
         experimental_records: Eligible TEM crops before grouping by source micrograph.
+        background_records: Unique backgrounds passing the physical size filter.
         synthetic_sample_counts: Number of projections per SPIRE directory relative to dataset.root.
     """
     settings = config.manifest
     directory = config.storage.manifests / settings.name
-    experimental_splits = split_experimental(
-        experimental_records, settings.experimental, config.seed
-    )
-
-    csv_buffer = io.StringIO(newline="")
-    writer = csv.writer(csv_buffer, lineterminator="\n")
-    writer.writerow(["filename", "raw_png", "split"])
-    for split, split_records in experimental_splits.items():
-        writer.writerows((record.filename, record.raw_png, split) for record in split_records)
-    experimental_csv = csv_buffer.getvalue().encode()
 
     synthetic: dict[str, SyntheticSource] = {}
     for split, source_name in settings.synthetic.items():
@@ -139,21 +189,36 @@ def save_manifest(
             metadata_sha256=hashlib.sha256(synthetic_metadata_path.read_bytes()).hexdigest(),
         )
 
+    experimental_splits = split_experimental(
+        experimental_records, settings.experimental, config.seed
+    )
+    experimental_csv = _experimental_csv(experimental_splits)
+
+    background_splits = split_backgrounds(background_records, settings.backgrounds, config.seed)
+    background_csv = _background_csv(background_splits)
+
     manifest = Manifest(
         name=settings.name,
         seed=config.seed,
         min_size_nm=config.preprocessing.image_size_nm,
-        ratios=settings.experimental,
-        experimental_counts={
-            split: len(split_records) for split, split_records in experimental_splits.items()
-        },
-        assignments_sha256=hashlib.sha256(experimental_csv).hexdigest(),
-        records_sha256=_experimental_records_digest(experimental_records),
-        download_sha256=_download_digest(config.dataset),
+        download_manifest_sha256=_download_digest(config.dataset),
+        experimental=ImageSplitManifest(
+            target_ratios=settings.experimental,
+            image_counts={split: len(crops) for split, crops in experimental_splits.items()},
+            split_csv_sha256=hashlib.sha256(experimental_csv).hexdigest(),
+            eligible_metadata_sha256=_eligible_metadata_digest(experimental_records),
+        ),
+        backgrounds=ImageSplitManifest(
+            target_ratios=settings.backgrounds,
+            image_counts={split: len(images) for split, images in background_splits.items()},
+            split_csv_sha256=hashlib.sha256(background_csv).hexdigest(),
+            eligible_metadata_sha256=_eligible_metadata_digest(background_records),
+        ),
         synthetic=synthetic,
     )
     files = {
         "experimental.csv": experimental_csv,
+        "backgrounds.csv": background_csv,
         "metadata.json": manifest.model_dump_json(indent=2).encode(),
     }
     if directory.exists():
@@ -172,37 +237,70 @@ def save_manifest(
     return directory
 
 
-def load_experimental_splits(directory: Path, dataset: DatasetConfig) -> ExperimentalSplits:
-    """Resolve frozen assignments against current TEM metadata without re-sampling."""
+def _load_manifest(directory: Path, dataset: DatasetConfig) -> Manifest:
     manifest = Manifest.model_validate_json((directory / "metadata.json").read_bytes())
-    experimental_csv = (directory / "experimental.csv").read_bytes()
-    if hashlib.sha256(experimental_csv).hexdigest() != manifest.assignments_sha256:
-        raise ValueError("TEM assignments checksum mismatch")
-    if _download_digest(dataset) != manifest.download_sha256:
+    if _download_digest(dataset) != manifest.download_manifest_sha256:
         raise ValueError("Download manifest changed")
+    return manifest
 
-    records = read_experimental_records(dataset, manifest.min_size_nm)
-    if _experimental_records_digest(records) != manifest.records_sha256:
-        raise ValueError("Eligible TEM metadata changed")
 
-    unassigned_by_filename = {record.filename: record for record in records}
-    splits: ExperimentalSplits = {"train": [], "validation": [], "test": []}
-    split_by_micrograph: dict[str, str] = {}
-    for row in csv.DictReader(io.StringIO(experimental_csv.decode())):
-        record = unassigned_by_filename.pop(row["filename"], None)
-        if record is None or record.raw_png != row["raw_png"]:
-            raise ValueError(f"Invalid or duplicate TEM assignment: {row}")
+def _load_splits[T: (ExperimentalMetadata, BackgroundMetadata)](
+    path: Path,
+    *,
+    manifest: ImageSplitManifest,
+    records: list[T],
+    serialize: Callable[[dict[Split, list[T]]], bytes],
+) -> dict[Split, list[T]]:
+    """Restore CSV order and verify each eligible image occurs exactly once."""
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != manifest.split_csv_sha256:
+        raise ValueError(f"{path.name} checksum mismatch")
+    if _eligible_metadata_digest(records) != manifest.eligible_metadata_sha256:
+        raise ValueError(f"Eligible {path.stem} metadata changed")
 
+    remaining = {record.filename: record for record in records}
+    splits: dict[Split, list[T]] = {"train": [], "validation": [], "test": []}
+    for row in csv.DictReader(io.StringIO(content.decode())):
+        record = remaining.pop(row["filename"], None)
         split = row["split"]
-        if split not in splits or split_by_micrograph.setdefault(record.raw_png, split) != split:
-            raise ValueError(f"Invalid or overlapping TEM split: {row}")
+        if record is None or split not in splits:
+            raise ValueError(f"Invalid or duplicate assignment in {path.name}: {row}")
         splits[split].append(record)
 
-    if (
-        unassigned_by_filename
-        or {split: len(samples) for split, samples in splits.items()}
-        != manifest.experimental_counts
-    ):
-        raise ValueError("Incomplete TEM assignments")
+    image_counts = {split: len(images) for split, images in splits.items()}
+    if remaining or image_counts != manifest.image_counts:
+        raise ValueError(f"Incomplete assignments in {path.name}")
 
+    # Rebuild the CSV to verify the micrograph IDs or background geometry too.
+    if serialize(splits) != content:
+        raise ValueError(f"Source metadata does not match {path.name}")
     return splits
+
+
+def load_experimental_splits(directory: Path, dataset: DatasetConfig) -> ExperimentalSplits:
+    """Load TEM crops and reject micrographs shared between splits."""
+    manifest = _load_manifest(directory, dataset)
+    splits = _load_splits(
+        directory / "experimental.csv",
+        manifest=manifest.experimental,
+        records=read_experimental_records(dataset, manifest.min_size_nm),
+        serialize=_experimental_csv,
+    )
+
+    split_by_micrograph: dict[str, Split] = {}
+    for split, crops in splits.items():
+        for crop in crops:
+            if split_by_micrograph.setdefault(crop.raw_png, split) != split:
+                raise ValueError(f"Invalid overlapping TEM splits for {crop.raw_png}")
+    return splits
+
+
+def load_background_splits(directory: Path, dataset: DatasetConfig) -> BackgroundSplits:
+    """Restore background order without assuming a link to TEM crops."""
+    manifest = _load_manifest(directory, dataset)
+    return _load_splits(
+        directory / "backgrounds.csv",
+        manifest=manifest.backgrounds,
+        records=read_background_records(dataset, manifest.min_size_nm),
+        serialize=_background_csv,
+    )

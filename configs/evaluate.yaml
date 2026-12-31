@@ -12,7 +12,7 @@ tags:
   - experiment:${hydra:runtime.choices.experiment}
   - tracker:${hydra:runtime.choices.tracker}
 
-manifest_name: ${dataset.name}_v1
+manifest_name: ${dataset.name}_v3
 device: auto
 batch_size: 32
 preview_images_per_set: 4

@@ -14,9 +14,13 @@ import torch
 
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from external.PLB.uvcgan.metrics.benchmark_data import shuffled_indices
-from src.data.datasets.experimental import ExperimentalDataset, ExperimentalMetadata
+from src.data.datasets.experimental import (
+    BackgroundDataset,
+    ExperimentalDataset,
+    ExperimentalMetadata,
+)
 from src.data.datasets.synthetic import SyntheticDataset
-from src.data.manifests import Manifest, load_experimental_splits
+from src.data.manifests import Manifest, load_background_splits, load_experimental_splits
 from src.data.types import CrystalParameters
 from src.evaluation.transforms import Translator, apply_transform, validate_transforms
 from src.integrations.plb.transforms import evaluation_transform
@@ -84,8 +88,11 @@ def derivation_order(
         if spec.source not in names:
             raise ValueError(f"Unknown source {spec.source} for {name}")
 
-        validate_transforms(spec, name=name, translators=translators)
-        dependencies[name] = [spec.source]
+        additional = validate_transforms(spec, name=name, translators=translators)
+        for other in additional:
+            if other not in names:
+                raise ValueError(f"Unknown multiplier {other} for {name}")
+        dependencies[name] = [spec.source, *additional]
 
     return [
         name for name in TopologicalSorter(dependencies).static_order() if name in config.derived
@@ -129,7 +136,10 @@ def build_image_sets(
         split=split,
         sample_counts=image_sets.counts("experimental"),
     )
-    prepared_sets = synthetic.image_sets | experimental
+    backgrounds = sample_background_sets(
+        config, manifest_directory=manifest_directory, split=split, image_sets=image_sets
+    )
+    prepared_sets = synthetic.image_sets | experimental | backgrounds
 
     for name in track(derived_names, "Deriving image sets"):
         spec = image_sets.derived[name]
@@ -137,6 +147,7 @@ def build_image_sets(
             prepared_sets[spec.source],
             name=name,
             spec=spec,
+            image_sets=prepared_sets,
             seed=config.seed,
             translators=translators,
         )
@@ -226,12 +237,55 @@ def sample_experimental_sets(
     return prepared_sets
 
 
+def sample_background_sets(
+    config: BaseConfig,
+    *,
+    manifest_directory: Path,
+    split: Literal["validation", "test"],
+    image_sets: ImageSetsConfig,
+) -> dict[str, ImageSet]:
+    """Draw backgrounds independently of TEM. Only explicit replacement allows reuse."""
+    counts = image_sets.counts("backgrounds")
+    if not counts:
+        return {}
+
+    records = load_background_splits(manifest_directory, config.dataset)[split]
+    dataset = BackgroundDataset(
+        directory=config.dataset.root / config.dataset.background_images,
+        records=records,
+        transform=evaluation_transform(config.preprocessing),
+    )
+    rng = random.Random(f"background-draws:{config.seed}:{split}")
+    remaining = list(range(len(dataset)))
+    rng.shuffle(remaining)
+
+    prepared: dict[str, ImageSet] = {}
+    for name, requested in sorted(counts.items()):
+        if image_sets.sampled[name].replacement:
+            indices = rng.choices(range(len(dataset)), k=requested)
+        else:
+            if requested > len(remaining):
+                raise ValueError(f"Insufficient distinct backgrounds for {name}")
+            indices = remaining[:requested]
+            del remaining[:requested]
+
+        source_ids = tuple(records[index].filename for index in indices)
+        prepared[name] = ImageSet(
+            images=torch.stack([dataset[index].image for index in track(indices, name)]),
+            sample_ids=tuple(f"{name}:{draw}:{source}" for draw, source in enumerate(source_ids)),
+            source_ids=source_ids,
+            group_ids=source_ids,
+        )
+    return prepared
+
+
 def derive_image_set(
     parent: ImageSet,
     *,
     name: str,
     spec: DerivedImageSetConfig,
     seed: int,
+    image_sets: Mapping[str, ImageSet] | None = None,
     translators: Mapping[str, Translator] | None = None,
 ) -> ImageSet:
     """Apply ordered steps. Repeated draws stay adjacent to their source in input order."""
@@ -241,7 +295,9 @@ def derive_image_set(
         seed_key = f"{seed}:{spec.source}:{position}".encode()
         step_seed = int.from_bytes(hashlib.sha256(seed_key).digest()[:8], "big")
 
-        images = apply_transform(images, step, name=name, seed=step_seed, translators=translators)
+        images = apply_transform(
+            images, step, name=name, seed=step_seed, image_sets=image_sets, translators=translators
+        )
 
     draws_per_source = len(images) // len(parent.images)
     return ImageSet(

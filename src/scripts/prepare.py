@@ -6,7 +6,12 @@ import hydra
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
-from src.data.datasets.experimental import ExperimentalDataset, read_experimental_records
+from src.data.datasets.experimental import (
+    BackgroundDataset,
+    ExperimentalDataset,
+    read_background_records,
+    read_experimental_records,
+)
 from src.data.datasets.synthetic import SyntheticDataset
 from src.data.manifests import load_experimental_splits, save_manifest
 from src.schema import PrepareConfig, register_configs
@@ -92,10 +97,27 @@ def main(cfg: DictConfig) -> None:
             "{} eligible TEM images, first image {}", len(experimental), experimental[0].image.shape
         )
 
+    with log_step("Checking TEM backgrounds"):
+        background_records = read_background_records(dataset, config.preprocessing.image_size_nm)
+        backgrounds = BackgroundDataset(
+            directory=dataset.root / dataset.background_images,
+            records=background_records,
+            transform=transform,
+        )
+        if not len(backgrounds):
+            raise ValueError("No eligible TEM backgrounds")
+
+        logger.info(
+            "{} unique eligible backgrounds, first image {}",
+            len(backgrounds),
+            backgrounds[0].image.shape,
+        )
+
     with log_step("Preparing experiment manifest"):
         manifest_directory = save_manifest(
             config,
             experimental_records=experimental_records,
+            background_records=background_records,
             synthetic_sample_counts=synthetic_sample_counts,
         )
         experimental_splits = load_experimental_splits(manifest_directory, dataset)

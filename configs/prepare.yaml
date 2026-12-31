@@ -8,8 +8,12 @@ defaults:
 verify_checksums: true
 
 manifest:
-  name: ${dataset.name}_v1
+  name: ${dataset.name}_v3
   experimental:
+    train: 0.70
+    validation: 0.15
+    test: 0.15
+  backgrounds:
     train: 0.70
     validation: 0.15
     test: 0.15

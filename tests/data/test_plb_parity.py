@@ -13,7 +13,12 @@ import torch
 from loguru import logger
 from PIL import Image
 
-from src.data.datasets.experimental import ExperimentalDataset, read_experimental_records
+from src.data.datasets.experimental import (
+    BackgroundDataset,
+    ExperimentalDataset,
+    read_background_records,
+    read_experimental_records,
+)
 from src.data.datasets.synthetic import SyntheticDataset
 from src.data.types import SourceImage
 from src.schema import PrepareConfig
@@ -77,7 +82,10 @@ def write_fixture(root: Path) -> PrepareConfig:
     # a constant at another scale where interpolation cannot change intensity.
     images_dir = root / config.dataset.experimental_images
     images_dir.mkdir(parents=True)
+    background_dir = root / config.dataset.background_images
+    background_dir.mkdir(parents=True)
     records = ["filename,raw_png,resolution_px_nm,width,height"]
+    background_rows = ["filename,fileset,original_filename,resolution_px_nm,width,height"]
 
     for index, (width, height, pixels_per_nm) in enumerate(
         [(12, 8, 0.5), (7, 12, 0.5), (16, 15, 1.0), (16, 16, 1.0), (12, 14, 0.5)]
@@ -87,10 +95,15 @@ def write_fixture(root: Path) -> PrepareConfig:
             image.fill(137)
 
         filename = f"crop{index}.png"
-        Image.fromarray(image).save(images_dir / filename)
-        records.append(f"{filename},source.png,{pixels_per_nm},{width},{height}")
+        crop = Image.fromarray(image)
+        crop.save(images_dir / filename)
+        crop.save(background_dir / filename)
+        geometry = f"{pixels_per_nm},{width},{height}"
+        records.append(f"{filename},source.png,{geometry}")
+        background_rows.append(f"{filename},fixture,{filename},{geometry}")
 
     (root / config.dataset.experimental_metadata).write_text("\n".join(records) + "\n")
+    (root / config.dataset.background_metadata).write_text("\n".join(background_rows) + "\n")
     return config
 
 
@@ -209,3 +222,29 @@ def test_evaluation_rescales_before_cropping() -> None:
 
     torch.testing.assert_close(native, torch.tensor([[[10, 12], [18, 20]]]) / 255)
     torch.testing.assert_close(downsampled, torch.tensor([[[5, 9], [21, 25]]]) / 255)
+
+
+def test_background_center_crops(config: PrepareConfig) -> None:
+    dataset = config.dataset
+    preprocessing = config.preprocessing
+    directory = dataset.root / dataset.background_images
+    backgrounds = BackgroundDataset(
+        directory=directory,
+        records=read_background_records(dataset, preprocessing.image_size_nm),
+        transform=evaluation_transform(preprocessing),
+    )
+    reference = plb_tem.ExperimentalDataset(
+        image_dir=directory,
+        metadata_csv_path=dataset.root / dataset.background_metadata,
+        target_nm=preprocessing.image_size_nm,
+        target_px=preprocessing.image_size,
+        crop_transform=partial(center_crop, size=preprocessing.image_size),
+        return_tensors=True,
+    )
+
+    # PLB keeps duplicate backgrounds, so indices may shift after deduplication.
+    reference_indices = {name: index for index, name in enumerate(reference.filenames)}
+    assert len(backgrounds) > 0
+    for sample in backgrounds:
+        expected = reference[reference_indices[sample.sample_id]]
+        torch.testing.assert_close(sample.image, expected, rtol=0, atol=0, msg=sample.sample_id)

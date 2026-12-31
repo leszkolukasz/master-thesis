@@ -9,4 +9,6 @@ synthetic:
   - synthetic/dataset_03_20260703_N100000
 experimental_images: experimental/images
 experimental_metadata: experimental/metadata.csv
+background_images: backgrounds/images
+background_metadata: backgrounds/metadata.csv
 download_manifest: download_manifest.json

@@ -14,5 +14,4 @@ jobs:
         with:
           enable-cache: true
       - uses: extractions/setup-just@v2
-      - run: uv sync --locked
-      - run: just ci
+      - run: just ci-public

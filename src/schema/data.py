@@ -14,6 +14,8 @@ class DatasetConfig:
     synthetic: list[Path] = MISSING
     experimental_images: Path = MISSING
     experimental_metadata: Path = MISSING
+    background_images: Path = MISSING
+    background_metadata: Path = MISSING
     download_manifest: Path | None = None
 
 
@@ -55,6 +57,7 @@ class SplitRatios:
 class ManifestConfig:
     name: str = MISSING
     experimental: SplitRatios = MISSING
+    backgrounds: SplitRatios = MISSING
     synthetic: dict[str, str] = MISSING
 
     def __post_init__(self) -> None:

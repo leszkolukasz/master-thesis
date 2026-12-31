@@ -59,7 +59,7 @@ def test_calibration(tmp_path: Path) -> None:
     )
     assert isinstance(config.extractors["dino"], DinoConfig)
     assert config.split == "validation"
-    assert config.manifest_name == f"{config.dataset.name}_v1"
+    assert config.manifest_name == f"{config.dataset.name}_v3"
 
     evaluator = build_evaluator(config)
     gaussian = evaluator.metrics["gaussian_mmd"]

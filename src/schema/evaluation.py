@@ -12,10 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 class SampledImageSetConfig:
     dataset: str = MISSING
     num_samples: int = MISSING
+    replacement: bool = False
 
     def __post_init__(self) -> None:
-        if self.dataset not in {"experimental", "synthetic"}:
+        if self.dataset not in {"experimental", "synthetic", "backgrounds"}:
             raise ValueError(f"Unknown dataset: {self.dataset}")
+        if self.replacement and self.dataset != "backgrounds":
+            raise ValueError("Only background sampling supports replacement")
         if self.num_samples < 1:
             raise ValueError("Expected a positive sample count")
 
@@ -49,6 +52,11 @@ class MicroscopicNoiseConfig(PerturbationConfig):
 type Direction = Literal["forward", "reverse"]
 
 
+class MultiplyConfig(TransformConfig):
+    type: Literal["multiply"]
+    other: str = Field(pattern=r"\S")
+
+
 class TranslateConfig(TransformConfig):
     type: Literal["translate"]
     translator: str = Field(pattern=r"\S")
@@ -57,7 +65,11 @@ class TranslateConfig(TransformConfig):
 
 
 type Transform = Annotated[
-    GaussianNoiseConfig | GaussianBlurConfig | MicroscopicNoiseConfig | TranslateConfig,
+    GaussianNoiseConfig
+    | GaussianBlurConfig
+    | MicroscopicNoiseConfig
+    | TranslateConfig
+    | MultiplyConfig,
     Field(discriminator="type"),
 ]
 _TRANSFORMS = TypeAdapter(list[Transform])
@@ -80,7 +92,9 @@ class ImageSetsConfig:
     sampled: dict[str, SampledImageSetConfig] = MISSING
     derived: dict[str, DerivedImageSetConfig] = field(default_factory=dict)
 
-    def counts(self, dataset: Literal["synthetic", "experimental"]) -> dict[str, int]:
+    def counts(
+        self, dataset: Literal["synthetic", "experimental", "backgrounds"]
+    ) -> dict[str, int]:
         return {
             name: spec.num_samples for name, spec in self.sampled.items() if spec.dataset == dataset
         }

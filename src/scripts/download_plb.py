@@ -210,9 +210,9 @@ def main() -> None:
             remote.experimental_metadata.name,
         ),
         "backgrounds": (
-            "background_images_573_files",
-            "573_files",
-            "merged_annotations.csv",
+            str(remote.background_images.parent),
+            remote.background_images.name,
+            remote.background_metadata.name,
         ),
     }
 

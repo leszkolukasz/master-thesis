@@ -2,9 +2,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from PIL import Image
-
 import wandb
+from PIL import Image
 
 if TYPE_CHECKING:
     from src.tracking.protocol import RunStatus

@@ -9,7 +9,12 @@ from jaxtyping import Float32
 from PIL import Image
 from torchvision.transforms import ToTensor
 
-from src.data.datasets.experimental import ExperimentalDataset, read_experimental_records
+from src.data.datasets.experimental import (
+    BackgroundDataset,
+    ExperimentalDataset,
+    read_background_records,
+    read_experimental_records,
+)
 from src.data.datasets.synthetic import SyntheticDataset
 from src.data.types import SourceImage
 from src.utils import runtime_check
@@ -141,3 +146,39 @@ def test_invalid_spire_metadata(tmp_path: Path, field: str, value: object) -> No
 
     with pytest.raises(ValueError, match=r"(?s)metadata\.json.*" + field):
         SyntheticDataset(directory=tmp_path, transform=tensor_only)
+
+
+def test_background_filter_uses_decoded_size_and_unique_pixels(tmp_path: Path) -> None:
+    dataset = prepare_config(f"dataset.root={tmp_path}").dataset
+    directory = tmp_path / dataset.background_images
+    directory.mkdir(parents=True)
+    for name in ("a.png", "copy.png"):
+        Image.new("L", (8, 8), 255).save(directory / name)
+    Image.new("L", (7, 8), 0).save(directory / "small.png")
+    (tmp_path / dataset.background_metadata).write_text(
+        "filename,fileset,original_filename,resolution_px_nm,width,height\n"
+        "a.png,first,a.png,2,7,8\n"
+        "copy.png,second,a.png,2,8,8\n"
+        "small.png,first,small.png,2,8,8\n"
+    )
+
+    records = read_background_records(dataset, min_size_nm=4)
+    backgrounds = BackgroundDataset(directory=directory, records=records, transform=tensor_only)
+    assert len(backgrounds) == 1
+    assert records[0].width == 8
+    assert records[0].fileset == "first"
+    assert backgrounds[0].sample_id == "a.png"
+    assert torch.equal(backgrounds[0].image, torch.ones((1, 8, 8)))
+
+
+def test_invalid_background_metadata(tmp_path: Path) -> None:
+    dataset = prepare_config(f"dataset.root={tmp_path}").dataset
+    metadata = tmp_path / dataset.background_metadata
+    metadata.parent.mkdir(parents=True)
+    metadata.write_text(
+        "filename,fileset,original_filename,resolution_px_nm,width,height\n"
+        "a.png,first,a.png,nan,8,8\n"
+    )
+
+    with pytest.raises(ValueError, match=r"(?s)metadata.csv:2.*resolution_px_nm"):
+        read_background_records(dataset, min_size_nm=4)

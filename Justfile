@@ -10,6 +10,12 @@ check:
 test:
     uv run python -m pytest
 
+# GitHub runners have no access to the private PLB submodule.
+ci-public:
+    uv lock --check
+    uv run --locked --only-group dev ruff check .
+    uv run --locked --only-group dev ruff format --check .
+
 ci:
     uv run ruff check . external/PLB/evaluation
     uv run ruff format --check . external/PLB/evaluation

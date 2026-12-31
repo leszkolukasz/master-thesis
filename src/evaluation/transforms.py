@@ -6,9 +6,11 @@ from typing import Protocol, assert_never, runtime_checkable
 from jaxtyping import Float32
 from torch import Tensor
 
+from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from src.schema.evaluation import (
     DerivedImageSetConfig,
     Direction,
+    MultiplyConfig,
     PerturbationConfig,
     Transform,
     TranslateConfig,
@@ -51,8 +53,9 @@ def _resolve_translator(
 
 def validate_transforms(
     spec: DerivedImageSetConfig, *, name: str, translators: Mapping[str, Translator] | None
-) -> None:
-    """Check all transform settings and model capabilities before sampling images."""
+) -> list[str]:
+    """Validate transforms and return any additional image set dependencies."""
+    dependencies: list[str] = []
     if not spec.transforms:
         raise ValueError(f"Missing transforms for {name}")
 
@@ -60,10 +63,14 @@ def validate_transforms(
         match step:
             case TranslateConfig():
                 _resolve_translator(step, translators, name=name)
+            case MultiplyConfig():
+                dependencies.append(step.other)
             case PerturbationConfig():
                 continue
             case _:
                 assert_never(step)
+
+    return dependencies
 
 
 @runtime_check
@@ -73,6 +80,7 @@ def apply_transform(
     *,
     name: str,
     seed: int,
+    image_sets: Mapping[str, ImageSet] | None,
     translators: Mapping[str, Translator] | None,
 ) -> Float32[Tensor, "m 1 h w"]:
     """Apply one step, keeping repeated draws adjacent in source order."""
@@ -83,6 +91,14 @@ def apply_transform(
                 images = images.repeat_interleave(step.num_samples_per_input, dim=0)
 
             result = translator.translate(images, direction=step.direction, seed=seed)
+
+        case MultiplyConfig():
+            if image_sets is None or step.other not in image_sets:
+                raise ValueError(f"Missing multiplier {step.other} for {name}")
+            other = image_sets[step.other].images
+            if images.shape != other.shape:
+                raise ValueError(f"Expected matching batch shapes for {name} and {step.other}")
+            result = images * other
 
         case PerturbationConfig():
             perturb = typed_instantiate[Perturbation](

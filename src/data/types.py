@@ -63,3 +63,16 @@ class ExperimentalSample:
     sample_id: str
     raw_png: str
     image: Float32[Tensor, "1 H W"]
+
+
+@dataclass(frozen=True)
+class BackgroundSample:
+    """A TEM background without a verified source micrograph ID.
+
+    Attributes:
+        sample_id: Unique filename in the merged background directory.
+        image: Grayscale float32 tensor of shape (1, H, W) with intensities in [0, 1].
+    """
+
+    sample_id: str
+    image: Float32[Tensor, "1 H W"]

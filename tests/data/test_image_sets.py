@@ -42,6 +42,9 @@ def test_tem_group_sampling() -> None:
     assert selected == sample_tem_records(
         records[::-1], sample_counts={"reference": 6, "real": 7}, seed=12
     )
+    assert selected != sample_tem_records(
+        records, sample_counts={"real": 7, "reference": 6}, seed=13
+    )
     assert random.getstate() == state
     assert len(selected["real"]) == 7 and len(selected["reference"]) == 6
     assert {r.raw_png for r in selected["real"]}.isdisjoint(
@@ -215,3 +218,48 @@ def test_translation_validation(calibration: ImageSetsConfig) -> None:
         derivation_order(calibration)
     with pytest.raises(ValueError, match="does not support reverse"):
         derivation_order(calibration, translators={"inverter": Inverter()})
+
+
+def test_multiply_matches_plb_and_tracks_dependencies(calibration: ImageSetsConfig) -> None:
+    from external.PLB.uvcgan.metrics.benchmark_data import ProductDataset
+
+    spec = DerivedImageSetConfig(
+        source="synthetic", transforms=[{"type": "multiply", "other": "real_noisy"}]
+    )
+    calibration.derived["product"] = spec
+    order = derivation_order(calibration)
+    assert order.index("real_noisy") < order.index("product")
+
+    def batch(name: str, values: list[float]) -> ImageSet:
+        ids = tuple(f"{name}-{index}" for index in range(len(values)))
+        return ImageSet(
+            images=torch.tensor(values).reshape(-1, 1, 1, 1),
+            sample_ids=ids,
+            source_ids=ids,
+            group_ids=ids,
+        )
+
+    parent = batch("synthetic", [0.2, 0.8])
+    other = batch("real_noisy", [0.75, 0.5])
+    result = derive_image_set(
+        parent, name="product", spec=spec, image_sets={"real_noisy": other}, seed=42
+    )
+    expected = ProductDataset(
+        synthetic=parent.images,
+        backgrounds=other.images,
+        synthetic_indices=[0, 1],
+        background_indices=[0, 1],
+    )
+    assert torch.equal(result.images, torch.stack([expected[0], expected[1]]))
+    assert result.source_ids == parent.source_ids
+
+    with pytest.raises(ValueError, match="matching batch shapes"):
+        derive_image_set(
+            parent, name="product", spec=spec, image_sets={"real_noisy": batch("x", [0.5])}, seed=42
+        )
+    spec.transforms[0]["other"] = "product"
+    with pytest.raises(CycleError):
+        derivation_order(calibration)
+    spec.transforms[0]["other"] = "missing"
+    with pytest.raises(ValueError, match="Unknown multiplier"):
+        derivation_order(calibration)
