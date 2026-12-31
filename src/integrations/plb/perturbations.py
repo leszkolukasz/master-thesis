@@ -30,9 +30,9 @@ def gaussian_noise(
 
 @runtime_check
 def gaussian_blur(
-    images: Float32[Tensor, "n 1 h w"], *, sigma_px: float
+    images: Float32[Tensor, "n 1 h w"], *, sigma_px: float, seed: int | None = None
 ) -> Float32[Tensor, "n 1 h w"]:
-    """Blur each image with PLB's reflected boundaries and sigma in pixels."""
+    """Blur each image with PLB's reflected boundaries and sigma in pixels. The seed is ignored."""
     if not isfinite(sigma_px) or sigma_px <= 0:
         raise ValueError("Expected finite positive blur sigma_px")
 

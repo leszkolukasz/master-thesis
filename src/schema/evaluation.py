@@ -1,9 +1,10 @@
 """Structured settings for evaluation inputs."""
 
 from dataclasses import dataclass, field
-from math import isfinite
+from typing import Annotated, Any, ClassVar, Literal
 
 from omegaconf import MISSING
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
 @dataclass
@@ -18,38 +19,67 @@ class SampledImageSetConfig:
             raise ValueError("Expected a positive sample count")
 
 
-@dataclass
-class PerturbationConfig:
-    type: str = MISSING
-    sigma: float | None = None
-    sigma_px: float | None = None
-    strength: float | None = None
+class TransformConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
-    def __post_init__(self) -> None:
-        parameters = (self.sigma, self.sigma_px, self.strength)
-        if sum(value is not None for value in parameters) != 1:
-            raise ValueError(f"Expected exactly one parameter for {self.type}")
 
-        if self.type == "gaussian_noise":
-            if self.sigma is None or not isfinite(self.sigma) or self.sigma < 0:
-                raise ValueError("gaussian_noise requires a finite nonnegative sigma")
-        elif self.type == "gaussian_blur":
-            if self.sigma_px is None or not isfinite(self.sigma_px) or self.sigma_px <= 0:
-                raise ValueError("gaussian_blur requires a finite positive sigma_px")
-        elif self.type == "microscopic_noise":
-            if self.strength is None or not 0 <= self.strength <= 1:
-                raise ValueError("microscopic_noise requires strength in [0, 1]")
-        else:
-            raise ValueError(f"Unknown perturbation: {self.type}")
+class PerturbationConfig(TransformConfig):
+    target: ClassVar[str]
+
+
+class GaussianNoiseConfig(PerturbationConfig):
+    type: Literal["gaussian_noise"]
+    sigma: float = Field(ge=0)
+    target: ClassVar[str] = "src.integrations.plb.perturbations.gaussian_noise"
+
+
+class GaussianBlurConfig(PerturbationConfig):
+    type: Literal["gaussian_blur"]
+    sigma_px: float = Field(gt=0)
+    target: ClassVar[str] = "src.integrations.plb.perturbations.gaussian_blur"
+
+
+class MicroscopicNoiseConfig(PerturbationConfig):
+    type: Literal["microscopic_noise"]
+    strength: float = Field(ge=0, le=1)
+    target: ClassVar[str] = "src.integrations.plb.perturbations.microscopic_noise"
+
+
+type Direction = Literal["forward", "reverse"]
+
+
+class TranslateConfig(TransformConfig):
+    type: Literal["translate"]
+    translator: str = Field(pattern=r"\S")
+    direction: Direction
+    num_samples_per_input: int | None = Field(default=None, ge=1)
+
+
+type Transform = Annotated[
+    GaussianNoiseConfig | GaussianBlurConfig | MicroscopicNoiseConfig | TranslateConfig,
+    Field(discriminator="type"),
+]
+_TRANSFORMS = TypeAdapter(list[Transform])
 
 
 @dataclass
 class DerivedImageSetConfig:
     source: str = MISSING
-    transforms: list[PerturbationConfig] = MISSING
+    # OmegaConf cannot represent a list of discriminated unions.
+    transforms: list[dict[str, Any]] = MISSING
+
+    @property
+    def steps(self) -> list[Transform]:
+        """Resolve the schema of each Hydra list entry by its type."""
+        return _TRANSFORMS.validate_python(self.transforms)
 
 
 @dataclass
 class ImageSetsConfig:
     sampled: dict[str, SampledImageSetConfig] = MISSING
     derived: dict[str, DerivedImageSetConfig] = field(default_factory=dict)
+
+    def counts(self, dataset: Literal["synthetic", "experimental"]) -> dict[str, int]:
+        return {
+            name: spec.num_samples for name, spec in self.sampled.items() if spec.dataset == dataset
+        }

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
+from jaxtyping import Float32
 from omegaconf import OmegaConf
 
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
@@ -14,7 +15,8 @@ from src.data.datasets.experimental import ExperimentalMetadata
 from src.evaluation.image_sets import derivation_order, derive_image_set, sample_tem_records
 from src.integrations.plb.perturbations import gaussian_blur, gaussian_noise, microscopic_noise
 from src.schema import register_configs
-from src.schema.evaluation import DerivedImageSetConfig, ImageSetsConfig, PerturbationConfig
+from src.schema.evaluation import DerivedImageSetConfig, Direction, ImageSetsConfig
+from src.utils.typecheck import runtime_check
 
 
 @pytest.fixture
@@ -82,7 +84,7 @@ def test_noise_sweep_and_provenance(calibration: ImageSetsConfig) -> None:
         seed=7,
         spec=DerivedImageSetConfig(
             source=spec.source,
-            transforms=[PerturbationConfig(type="gaussian_noise", sigma=0.025)],
+            transforms=[{"type": "gaussian_noise", "sigma": 0.025}],
         ),
     )
     torch.testing.assert_close(noisy.images - images, 2 * (weaker.images - images))
@@ -98,7 +100,9 @@ def test_noise_sweep_and_provenance(calibration: ImageSetsConfig) -> None:
 @pytest.mark.parametrize("sigma", [-1.0, float("nan"), float("inf")])
 def test_bad_noise_level(sigma: float) -> None:
     with pytest.raises(ValueError, match="sigma"):
-        PerturbationConfig(type="gaussian_noise", sigma=sigma)
+        _ = DerivedImageSetConfig(
+            source="real", transforms=[{"type": "gaussian_noise", "sigma": sigma}]
+        ).steps
 
 
 def test_perturbations_match_plb() -> None:
@@ -142,9 +146,72 @@ def test_microscopic_noise_is_reproducible(calibration: ImageSetsConfig) -> None
 @pytest.mark.parametrize("strength", [-0.1, 1.1, float("nan")])
 def test_bad_microscopic_strength(strength: float) -> None:
     with pytest.raises(ValueError, match="strength"):
-        PerturbationConfig(type="microscopic_noise", strength=strength)
+        _ = DerivedImageSetConfig(
+            source="real", transforms=[{"type": "microscopic_noise", "strength": strength}]
+        ).steps
 
 
 def test_reject_mixed_perturbation_parameters() -> None:
-    with pytest.raises(ValueError, match="exactly one"):
-        PerturbationConfig(type="gaussian_noise", sigma=0.1, strength=0.5)
+    with pytest.raises(ValueError, match="strength"):
+        _ = DerivedImageSetConfig(
+            source="real", transforms=[{"type": "gaussian_noise", "sigma": 0.1, "strength": 0.5}]
+        ).steps
+
+
+class Inverter:
+    directions: frozenset[Direction] = frozenset({"forward"})
+
+    @runtime_check
+    def translate(
+        self, images: Float32[torch.Tensor, "n 1 h w"], *, direction: Direction, seed: int
+    ) -> Float32[torch.Tensor, "n 1 h w"]:
+        assert direction == "forward"
+        return 1 - images
+
+
+def test_translation_pipeline(calibration: ImageSetsConfig) -> None:
+    config = OmegaConf.create("""
+    source: synthetic
+    transforms:
+      - type: gaussian_noise
+        sigma: 0.05
+      - type: translate
+        translator: inverter
+        direction: forward
+        num_samples_per_input: 3
+      - type: gaussian_blur
+        sigma_px: 1.0
+    """)
+    spec = OmegaConf.to_object(OmegaConf.merge(OmegaConf.structured(DerivedImageSetConfig), config))
+    assert isinstance(spec, DerivedImageSetConfig)
+    calibration.derived["generated"] = spec
+    models = {"inverter": Inverter()}
+    assert "generated" in derivation_order(calibration, translators=models)
+
+    images = torch.linspace(0, 1, 128).reshape(2, 1, 8, 8)
+    ids = ("a", "b")
+    parent = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=("m", "n"))
+    result = derive_image_set(parent, name="generated", spec=spec, seed=7, translators=models)
+    noisy = derive_image_set(
+        parent,
+        name="noise",
+        seed=7,
+        spec=DerivedImageSetConfig(source=spec.source, transforms=spec.transforms[:1]),
+    )
+    expected = gaussian_blur(1 - noisy.images, sigma_px=1.0)
+
+    torch.testing.assert_close(result.images, expected.repeat_interleave(3, dim=0))
+    assert result.source_ids == ("a", "a", "a", "b", "b", "b")
+    assert result.group_ids == ("m", "m", "m", "n", "n", "n")
+    assert len(set(result.sample_ids)) == 6
+
+
+def test_translation_validation(calibration: ImageSetsConfig) -> None:
+    calibration.derived["generated"] = DerivedImageSetConfig(
+        source="synthetic",
+        transforms=[{"type": "translate", "translator": "inverter", "direction": "reverse"}],
+    )
+    with pytest.raises(ValueError, match="Unknown translator"):
+        derivation_order(calibration)
+    with pytest.raises(ValueError, match="does not support reverse"):
+        derivation_order(calibration, translators={"inverter": Inverter()})
