@@ -25,6 +25,9 @@ download *args:
 prepare *args:
     uv run python -m src.scripts.prepare "$@"
 
+evaluate *args:
+    uv run python -m src.scripts.evaluate "$@"
+
 test-plb:
     PLB_PARITY=fixture uv run python -m pytest -s tests/data/test_plb_parity.py tests/test_mmd_parity.py tests/test_plb_extractors.py -m integration
 

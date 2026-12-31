@@ -19,6 +19,9 @@ dependencies = [
   "lightning>=2.6.6",
   "scipy>=1.18.1",
   "pandas>=3.1.2",
+  "mlflow>=3.0",
+  "wandb>=0.19",
+  "matplotlib>=3.9",
 ]
 
 [dependency-groups]

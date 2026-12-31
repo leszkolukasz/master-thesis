@@ -1,0 +1,11 @@
+defaults:
+  - /schema/tracker/mlflow@_here_
+  - _self_
+
+experiment_name: master-thesis
+tracking_uri: sqlite:///mlflow.db
+run_name: ${now:%Y-%m-%d_%H-%M-%S}
+tags: ${tags}
+group: null
+group_description: null
+resume_id: null

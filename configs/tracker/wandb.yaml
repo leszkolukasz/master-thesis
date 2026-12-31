@@ -1,0 +1,11 @@
+defaults:
+  - /schema/tracker/wandb@_here_
+  - _self_
+
+project: master-thesis
+mode: null
+run_name: ${now:%Y-%m-%d_%H-%M-%S}
+tags: ${tags}
+group: null
+group_description: null
+resume_id: null

@@ -22,6 +22,7 @@ from src.evaluation.transforms import Translator, apply_transform, validate_tran
 from src.integrations.plb.transforms import evaluation_transform
 from src.schema import BaseConfig
 from src.schema.evaluation import DerivedImageSetConfig, ImageSetsConfig
+from src.utils.progress import track
 
 
 @dataclass(frozen=True)
@@ -112,6 +113,9 @@ def build_image_sets(
     if split not in ("validation", "test"):
         raise ValueError("Expected validation or test split")
 
+    if not (manifest_directory / "metadata.json").is_file():
+        raise FileNotFoundError(f"Missing manifest in {manifest_directory}. Run 'just prepare'.")
+
     manifest = Manifest.model_validate_json((manifest_directory / "metadata.json").read_bytes())
     if manifest.min_size_nm != config.preprocessing.image_size_nm:
         raise ValueError("Field of view differs from the manifest")
@@ -127,7 +131,7 @@ def build_image_sets(
     )
     prepared_sets = synthetic.image_sets | experimental
 
-    for name in derived_names:
+    for name in track(derived_names, "Deriving image sets"):
         spec = image_sets.derived[name]
         prepared_sets[name] = derive_image_set(
             prepared_sets[spec.source],
@@ -172,7 +176,10 @@ def sample_synthetic_sets(
     rng = torch.Generator().manual_seed(config.seed)
     indices = iter(shuffled_indices(len(synthetic), sum(sample_counts.values()), rng))
     for name, n_projections in sorted(sample_counts.items()):
-        projections = [synthetic[index] for index in islice(indices, n_projections)]
+        projections = [
+            synthetic[index]
+            for index in track(islice(indices, n_projections), name, total=n_projections)
+        ]
         projection_ids = tuple(sample.sample_id for sample in projections)
         parameters.update({sample.sample_id: sample.parameters for sample in projections})
         prepared_sets[name] = ImageSet(
@@ -208,7 +215,9 @@ def sample_experimental_sets(
         )
         crop_ids = tuple(record.filename for record in selection)
         prepared_sets[name] = ImageSet(
-            images=torch.stack([experimental[i].image for i in range(len(experimental))]),
+            images=torch.stack(
+                [experimental[i].image for i in track(range(len(experimental)), name)]
+            ),
             sample_ids=crop_ids,
             source_ids=crop_ids,
             group_ids=tuple(record.raw_png for record in selection),

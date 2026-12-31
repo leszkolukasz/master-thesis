@@ -1,0 +1,18 @@
+defaults:
+  - /evaluate_template@_here_
+  - base
+  - dataset: plb_dev
+  - storage: local
+  - tracker: mlflow
+  - experiment: calibration
+  - _self_
+
+tags:
+  - dataset:${hydra:runtime.choices.dataset}
+  - experiment:${hydra:runtime.choices.experiment}
+  - tracker:${hydra:runtime.choices.tracker}
+
+manifest_name: ${dataset.name}_v1
+device: auto
+batch_size: 32
+preview_images_per_set: 4

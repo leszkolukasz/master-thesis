@@ -24,7 +24,7 @@ def calibration() -> ImageSetsConfig:
     register_configs()
     directory = Path(__file__).resolve().parents[2] / "configs"
     with initialize_config_dir(config_dir=str(directory)):
-        cfg = compose(config_name="image_sets/calibration")
+        cfg = compose(config_name="evaluate")
         settings = OmegaConf.to_object(cfg.image_sets)
     assert isinstance(settings, ImageSetsConfig)
     return settings
