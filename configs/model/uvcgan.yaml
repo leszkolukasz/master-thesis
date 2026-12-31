@@ -1,9 +1,7 @@
-# @package translators.uvcgan_random
 defaults:
-  - /schema/translators/uvcgan_random@_here_
+  - /schema/model/uvcgan@_here_
   - _self_
 
-# Smoke test only. Both generators use PLB's random initialization without pretraining.
 seed: ${seed}
 init_gain: 0.02
 generator:

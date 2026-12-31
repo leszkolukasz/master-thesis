@@ -6,6 +6,8 @@ from typing import Literal
 
 from omegaconf import MISSING
 
+from src.schema.image_sets import ImageSetsConfig
+
 
 @dataclass
 class ExtractorConfig:
@@ -23,7 +25,7 @@ class DinoConfig(ExtractorConfig):
 @dataclass
 class CEMConfig(ExtractorConfig):
     _target_: str = "src.integrations.plb.extractors.cem_resnet50"
-    checkpoint_path: Path = MISSING
+    checkpoint_path: Path | None = None
     mean: list[float] | None = None
     std: list[float] | None = None
 
@@ -65,3 +67,40 @@ class TwoSampleEvaluationConfig:
     reference: str = MISSING
     candidates: list[str] = MISSING
     metrics: dict[str, list[str]] = MISSING
+
+
+@dataclass
+class EvaluationConfig:
+    device: str = MISSING
+    batch_size: int = MISSING
+    num_samples: int = MISSING
+    image_sets: ImageSetsConfig = MISSING
+    extractors: dict[str, ExtractorConfig] = MISSING
+    metrics: dict[str, MetricConfig] = MISSING
+
+    def __post_init__(self) -> None:
+        if self.num_samples < 1:
+            raise ValueError("Expected a positive sample count")
+        if self.batch_size < 1:
+            raise ValueError("Expected positive batch size")
+
+    def validate_comparisons(self, comparisons: dict[str, TwoSampleEvaluationConfig]) -> None:
+        image_sets = self.image_sets.sampled.keys() | self.image_sets.derived.keys()
+        for name, evaluation in comparisons.items():
+            for image_set in [evaluation.reference, *evaluation.candidates]:
+                if image_set not in image_sets:
+                    raise ValueError(f"Unknown image set {image_set} in {name}")
+
+            for extractor, metrics in evaluation.metrics.items():
+                if extractor not in self.extractors:
+                    raise ValueError(f"Unknown extractor {extractor} in {name}")
+
+                encoder = self.extractors[extractor]
+                if isinstance(encoder, CEMConfig) and encoder.checkpoint_path is None:
+                    raise ValueError(
+                        f"Set evaluation.extractors.{extractor}.checkpoint_path to use CEM"
+                    )
+
+                for metric in metrics:
+                    if metric not in self.metrics:
+                        raise ValueError(f"Unknown metric {metric} in {name}")

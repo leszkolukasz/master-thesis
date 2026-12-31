@@ -1,0 +1,284 @@
+"""Offline UVCGAN training, resumption and inference on a tiny PLB manifest."""
+
+import json
+from dataclasses import asdict, replace
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import numpy as np
+import pytest
+import torch
+from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
+from PIL import Image
+
+from src.evaluation.pipeline import load_checkpoint_runner
+from src.evaluation.runner import TranslationRunner
+from src.nn.uvcgan import UVCGAN
+from src.schema import TrainConfig, register_configs
+from src.schema.training import InitializationConfig
+from src.scripts.train import run_training
+from src.tracking.protocol import ExperimentTracker
+from src.training.checkpoints import checkpoint_directory, initialize_weights
+from src.utils.hydra import typed_instantiate
+from tests.data.test_manifests import make_manifest_config, prepare
+from tests.test_evaluate import evaluate_config
+
+
+def train_config(*overrides: str) -> TrainConfig:
+    register_configs()
+    root = Path(__file__).resolve().parents[1] / "configs"
+    with initialize_config_dir(config_dir=str(root)):
+        cfg = compose(
+            config_name="train",
+            overrides=[
+                "tracker=none",
+                "tags=[]",
+                "train.accelerator=cpu",
+                "train.max_epochs=1",
+                "train.batches_per_epoch=1",
+                "train.validation_batches=1",
+                "train.batch_size=2",
+                "task.discriminator_features=4",
+                *overrides,
+            ],
+        )
+        config = OmegaConf.to_object(cfg)
+    assert isinstance(config, TrainConfig)
+    return config
+
+
+def test_task_selects_overridable_model() -> None:
+    from src.schema.translators import UVCGANConfig
+
+    config = train_config(
+        "task=uvcgan",
+        "model=uvcgan",
+        "train.batch_size=4",
+        "evaluation.num_samples=8",
+        "manifest_name=pilot",
+    )
+    assert isinstance(config.model, UVCGANConfig)
+    assert config.manifest_directory == config.storage.manifests / "pilot"
+    assert config.train.batch_size == 4
+    assert {spec.num_samples for spec in config.evaluation.image_sets.sampled.values()} == {8}
+
+
+def test_uvcgan_matches_plb_in_both_directions() -> None:
+    from external.PLB.common.abstract_model import init_weights
+    from external.PLB.uvcgan.models.generator.vitunet import ViTUNetGenerator
+    from src.schema.translators import UVCGANConfig
+
+    spec = train_config().model
+    assert isinstance(spec, UVCGANConfig)
+    inputs = torch.linspace(0, 1, 3 * 96 * 96).reshape(3, 1, 96, 96)
+
+    state = torch.get_rng_state()
+    runner = TranslationRunner(model=typed_instantiate[UVCGAN](spec), batch_size=2, device="cpu")
+    forward = runner.translate(inputs, direction="forward", seed=1)
+    reverse = runner.translate(inputs, direction="reverse", seed=2)
+    assert torch.equal(torch.get_rng_state(), state)
+    assert not torch.equal(forward, reverse)
+
+    # Recreate PLB's two independently initialized networks in the same order.
+    options = asdict(spec.generator)
+    options.pop("_target_")
+    options.pop("_partial_")
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.random.default_generator.manual_seed(spec.seed)
+        for actual in (forward, reverse):
+            reference = ViTUNetGenerator(**options).eval()
+            init_weights(reference, {"name": "normal", "init_gain": spec.init_gain})
+            expected = torch.cat([reference(batch) for batch in inputs.split(2)])
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+            assert not actual.requires_grad
+
+    with pytest.raises(ValueError, match="UVCGAN expects"):
+        runner.translate(inputs[:, :, :-1], direction="forward", seed=1)
+
+
+def test_resume_excludes_initialization() -> None:
+    config = train_config(
+        "+initialization@initialization.synthetic_to_tem=module",
+        "initialization.synthetic_to_tem.checkpoint=source.ckpt",
+    )
+    source = config.initialization["synthetic_to_tem"]
+    assert isinstance(source, InitializationConfig)
+    with pytest.raises(ValueError, match="initialization"):
+        replace(config, train=replace(config.train, resume_from=source.checkpoint))
+
+
+def training_fixture(tmp_path: Path) -> TrainConfig:
+    manifest_config = make_manifest_config(tmp_path)
+    directory = tmp_path / manifest_config.dataset.experimental_images
+    directory.mkdir()
+    for i in range(40):
+        Image.new("L", (200, 200), i * 5).save(directory / f"{i}.jpg")
+
+    metadata = dict(
+        n_files=1,
+        n_images_per_file=10,
+        image_size_px=128,
+        nm_per_pixel=2,
+        params_list=["l", "k", "h", "slice_position", "channel_vol_prop", "uc_scale_ab"],
+    )
+    rng = np.random.default_rng(42)
+
+    for source in manifest_config.synthetic_directories.values():
+        folder = tmp_path / source
+        (folder / "metadata.json").write_text(json.dumps(metadata))
+        np.save(folder / "images_0.npy", rng.integers(0, 256, (10, 128, 128), dtype=np.uint8))
+        np.save(folder / "params_0.npy", np.zeros((10, 6), dtype=np.float32))
+
+    manifest = prepare(manifest_config)
+    config = replace(
+        train_config(),
+        manifest_name=manifest.name,
+        dataset=manifest_config.dataset,
+        storage=manifest_config.storage,
+    )
+    config.storage.checkpoints = tmp_path / "weights"
+    return config
+
+
+def test_training_roundtrip(tmp_path: Path) -> None:
+    config = replace(training_fixture(tmp_path), validation={}, test={})
+    tracker = Mock(spec=ExperimentTracker, run_id="run-1")
+    run_training(config, tracker=tracker, output_dir=tmp_path)
+    metrics = tracker.log_metrics.call_args.args[0]
+    assert all(np.isfinite(value) for value in metrics.values())
+    assert {"train/generator", "train/discriminator", "validation/cycle"} <= metrics.keys()
+
+    directory = config.storage.checkpoints / "run-1"
+    best = directory / "best.ckpt"
+    last = directory / "last.ckpt"
+    tracker.log_artifact.assert_called_once_with(str(best))
+    assert not (tmp_path / "checkpoints").exists()
+    runner = TranslationRunner.from_checkpoint(best, device="cpu", batch_size=2)
+    original = typed_instantiate[UVCGAN](config.model)
+    assert isinstance(runner.model, UVCGAN)
+    for name in ("synthetic_to_tem", "tem_to_synthetic"):
+        initial = original.get_submodule(name)
+        trained = runner.model.get_submodule(name)
+        assert any(
+            not torch.equal(a, b)
+            for a, b in zip(initial.parameters(), trained.parameters(), strict=True)
+        )
+
+    evaluation = evaluate_config(
+        "preset=checkpoint",
+        f"checkpoint.path={best}",
+        "evaluation.device=cpu",
+    )
+    by_path = load_checkpoint_runner(evaluation)
+    assert by_path is not None
+    by_run = evaluate_config(
+        "preset=checkpoint",
+        f"storage.checkpoints={config.storage.checkpoints}",
+        "checkpoint.run_id=run-1",
+        "evaluation.device=cpu",
+    )
+    reloaded = load_checkpoint_runner(by_run)
+    assert reloaded is not None
+    torch.testing.assert_close(by_path.model.state_dict(), reloaded.model.state_dict())
+    images = torch.linspace(0, 1, 2 * 96 * 96).reshape(2, 1, 96, 96)
+    for direction in runner.directions:
+        expected = runner.translate(images, direction=direction, seed=1)
+        torch.testing.assert_close(
+            reloaded.translate(images, direction=direction, seed=1), expected
+        )
+
+    initialize_weights(
+        original,
+        {
+            "synthetic_to_tem": InitializationConfig(
+                checkpoint=best, source_module="tem_to_synthetic"
+            )
+        },
+    )
+    torch.testing.assert_close(
+        original.synthetic_to_tem.state_dict(), runner.model.tem_to_synthetic.state_dict()
+    )
+
+    config.train.resume_from = last
+    config.train.max_epochs = 2
+    run_training(config, tracker=tracker, output_dir=tmp_path / "resumed")
+    checkpoint = torch.load(last, map_location="cpu", weights_only=True)
+    assert [call.kwargs["step"] for call in tracker.log_metrics.call_args_list] == [0, 1]
+    assert len(checkpoint["optimizer_states"]) == 2
+    for optimizer in checkpoint["optimizer_states"]:
+        assert next(iter(optimizer["state"].values()))["step"] == 2
+
+    # Resuming at the epoch boundary must use the same second draw and optimizer state.
+    config.train.resume_from = None
+    tracker = Mock(spec=ExperimentTracker, run_id=None)
+    uninterrupted = tmp_path / "uninterrupted"
+    run_training(config, tracker=tracker, output_dir=uninterrupted)
+    tracker.log_artifact.assert_not_called()
+    reference = torch.load(
+        uninterrupted / "checkpoints/last.ckpt", map_location="cpu", weights_only=True
+    )
+    torch.testing.assert_close(checkpoint["state_dict"], reference["state_dict"])
+
+
+def test_checkpoint_ownership(tmp_path: Path) -> None:
+    root = tmp_path / "weights"
+    last = root / "first" / "last.ckpt"
+    last.parent.mkdir(parents=True)
+    last.touch()
+
+    with pytest.raises(FileExistsError):
+        checkpoint_directory(root, run_id="first", output_dir=tmp_path, resume_from=None)
+    with pytest.raises(ValueError, match="second"):
+        checkpoint_directory(root, run_id="second", output_dir=tmp_path, resume_from=last)
+    with pytest.raises(ValueError, match="Invalid"):
+        checkpoint_directory(root, run_id="../other", output_dir=tmp_path, resume_from=None)
+    assert (
+        checkpoint_directory(root, run_id=None, output_dir=tmp_path, resume_from=last)
+        == last.parent
+    )
+
+
+def test_missing_test_source_fails_before_fit(tmp_path: Path) -> None:
+    config = training_fixture(tmp_path)
+    path = config.storage.manifests / config.manifest_name / "metadata.json"
+    metadata = json.loads(path.read_bytes())
+    del metadata["synthetic"]["test"]
+    path.write_text(json.dumps(metadata))
+
+    tracker = Mock(spec=ExperimentTracker, run_id=None)
+    with pytest.raises(ValueError, match="synthetic"):
+        run_training(config, tracker=tracker, output_dir=tmp_path)
+    assert not (tmp_path / "checkpoints").exists()
+
+
+def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> None:
+    config = training_fixture(tmp_path)
+    config.evaluation.device = "cpu"
+    config.train.max_epochs = 2
+    for sample in config.evaluation.image_sets.sampled.values():
+        sample.num_samples = 2
+
+    tracker = Mock(spec=ExperimentTracker, run_id=None)
+    validation_encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
+    test_encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
+    with (
+        patch("timm.create_model", side_effect=[validation_encoder, test_encoder]) as encoder,
+        patch.object(validation_encoder, "forward", wraps=validation_encoder.forward) as encode,
+        patch.object(
+            TranslationRunner, "from_checkpoint", wraps=TranslationRunner.from_checkpoint
+        ) as load,
+    ):
+        run_training(config, tracker=tracker, output_dir=tmp_path)
+
+    params = tracker.log_hyperparams.call_args_list[0].args[0]
+    assert {key: params[key] for key in asdict(config)} == asdict(config)
+    assert encoder.call_count == 2
+    # One fixed reference batch and one fresh generated batch per epoch.
+    assert encode.call_count == 1 + config.train.max_epochs
+    assert load.call_count == 1
+    assert load.call_args.args[0] == tmp_path / "checkpoints/best.ckpt"
+    assert len(tracker.log_metrics.call_args_list) == 2
+    for call in tracker.log_metrics.call_args_list:
+        assert "validation/realism/generated/dino/gaussian_mmd" in call.args[0]
+    assert len((tmp_path / "artifacts/results.csv").read_text().splitlines()) == 7

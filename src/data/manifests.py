@@ -9,9 +9,8 @@ from collections.abc import Callable, Sequence
 from itertools import accumulate
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
 
-from pydantic import BaseModel, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt
 
 from src.data.datasets.experimental import (
     BackgroundMetadata,
@@ -19,10 +18,12 @@ from src.data.datasets.experimental import (
     read_background_records,
     read_experimental_records,
 )
+from src.data.datasets.synthetic import SyntheticDataset
+from src.data.types import Transform
 from src.schema import PrepareConfig
-from src.schema.data import DatasetConfig, SplitRatios
+from src.schema.data import DatasetConfig, Split, SplitRatios
+from src.utils.files import file_sha256
 
-type Split = Literal["train", "validation", "test"]
 type BackgroundSplits = dict[Split, list[BackgroundMetadata]]
 type ExperimentalSplits = dict[Split, list[ExperimentalMetadata]]
 
@@ -48,10 +49,14 @@ class Manifest(BaseModel):
     name: str
     seed: int
     min_size_nm: float
-    download_manifest_sha256: str | None
     experimental: ImageSplitManifest
     backgrounds: ImageSplitManifest
-    synthetic: dict[str, SyntheticSource]
+    synthetic: dict[Split, SyntheticSource] = Field(min_length=3)
+
+    @classmethod
+    def load(cls, directory: Path) -> "Manifest":
+        """Read the frozen split metadata from a manifest directory."""
+        return cls.model_validate_json((directory / "metadata.json").read_bytes())
 
 
 def split_experimental(
@@ -152,12 +157,6 @@ def _eligible_metadata_digest(
     return digest.hexdigest()
 
 
-def _download_digest(dataset: DatasetConfig) -> str | None:
-    if dataset.download_manifest is None:
-        return None
-    return hashlib.sha256((dataset.root / dataset.download_manifest).read_bytes()).hexdigest()
-
-
 def save_manifest(
     config: PrepareConfig,
     *,
@@ -174,19 +173,15 @@ def save_manifest(
         synthetic_sample_counts: Number of projections per SPIRE directory relative to dataset.root.
     """
     settings = config.manifest
-    directory = config.storage.manifests / settings.name
+    directory = config.manifest_directory
 
-    synthetic: dict[str, SyntheticSource] = {}
-    for split, source_name in settings.synthetic.items():
-        matches = [path for path in synthetic_sample_counts if path.name == source_name]
-        if len(matches) != 1:
-            raise ValueError(f"Expected exactly one SPIRE source named {source_name}")
-        synthetic_directory = matches[0]
+    synthetic: dict[Split, SyntheticSource] = {}
+    for split, synthetic_directory in config.synthetic_directories.items():
         synthetic_metadata_path = config.dataset.root / synthetic_directory / "metadata.json"
         synthetic[split] = SyntheticSource(
             directory=synthetic_directory,
             samples=synthetic_sample_counts[synthetic_directory],
-            metadata_sha256=hashlib.sha256(synthetic_metadata_path.read_bytes()).hexdigest(),
+            metadata_sha256=file_sha256(synthetic_metadata_path),
         )
 
     experimental_splits = split_experimental(
@@ -198,10 +193,9 @@ def save_manifest(
     background_csv = _background_csv(background_splits)
 
     manifest = Manifest(
-        name=settings.name,
+        name=config.manifest_name,
         seed=config.seed,
         min_size_nm=config.preprocessing.image_size_nm,
-        download_manifest_sha256=_download_digest(config.dataset),
         experimental=ImageSplitManifest(
             target_ratios=settings.experimental,
             image_counts={split: len(crops) for split, crops in experimental_splits.items()},
@@ -219,15 +213,19 @@ def save_manifest(
     files = {
         "experimental.csv": experimental_csv,
         "backgrounds.csv": background_csv,
-        "metadata.json": manifest.model_dump_json(indent=2).encode(),
     }
     if directory.exists():
+        # Compare typed fields so older manifests retain their original checkpoint digest.
+        if not (directory / "metadata.json").is_file() or Manifest.load(directory) != manifest:
+            raise FileExistsError(f"{directory} differs. Choose a new manifest_name")
+
         for name, content in files.items():
             path = directory / name
             if not path.is_file() or path.read_bytes() != content:
-                raise FileExistsError(f"{directory} differs. Choose a new manifest.name")
+                raise FileExistsError(f"{directory} differs. Choose a new manifest_name")
         return directory
 
+    files["metadata.json"] = manifest.model_dump_json(indent=2).encode()
     directory.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=directory.parent) as temporary:
         for name, content in files.items():
@@ -235,13 +233,6 @@ def save_manifest(
         Path(temporary).rename(directory)
 
     return directory
-
-
-def _load_manifest(directory: Path, dataset: DatasetConfig) -> Manifest:
-    manifest = Manifest.model_validate_json((directory / "metadata.json").read_bytes())
-    if _download_digest(dataset) != manifest.download_manifest_sha256:
-        raise ValueError("Download manifest changed")
-    return manifest
 
 
 def _load_splits[T: (ExperimentalMetadata, BackgroundMetadata)](
@@ -279,7 +270,7 @@ def _load_splits[T: (ExperimentalMetadata, BackgroundMetadata)](
 
 def load_experimental_splits(directory: Path, dataset: DatasetConfig) -> ExperimentalSplits:
     """Load TEM crops and reject micrographs shared between splits."""
-    manifest = _load_manifest(directory, dataset)
+    manifest = Manifest.load(directory)
     splits = _load_splits(
         directory / "experimental.csv",
         manifest=manifest.experimental,
@@ -297,10 +288,27 @@ def load_experimental_splits(directory: Path, dataset: DatasetConfig) -> Experim
 
 def load_background_splits(directory: Path, dataset: DatasetConfig) -> BackgroundSplits:
     """Restore background order without assuming a link to TEM crops."""
-    manifest = _load_manifest(directory, dataset)
+    manifest = Manifest.load(directory)
     return _load_splits(
         directory / "backgrounds.csv",
         manifest=manifest.backgrounds,
         records=read_background_records(dataset, manifest.min_size_nm),
         serialize=_background_csv,
     )
+
+
+def load_synthetic_dataset(
+    manifest: Manifest, *, root: Path, split: Split, transform: Transform
+) -> SyntheticDataset:
+    """Verify the SPIRE source and its size before sampling."""
+    source = manifest.synthetic[split]
+    directory = root / source.directory
+    metadata_digest = file_sha256(directory / "metadata.json")
+    if metadata_digest != source.metadata_sha256:
+        raise ValueError("SPIRE metadata changed")
+
+    synthetic = SyntheticDataset(directory=directory, transform=transform)
+    if len(synthetic) != source.samples:
+        raise ValueError("SPIRE sample count differs from the manifest")
+
+    return synthetic

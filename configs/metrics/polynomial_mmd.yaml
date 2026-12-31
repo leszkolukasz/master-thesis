@@ -1,0 +1,11 @@
+# @package evaluation.metrics.polynomial_mmd
+defaults:
+  - /schema/metric/mmd@_here_
+  - /schema/kernel/polynomial@kernel
+  - _self_
+
+unbiased: true
+kernel:
+  degree: 3
+  gamma: null
+  coef: 1.0

@@ -1,0 +1,9 @@
+# @package evaluation.metrics.gaussian_mmd
+defaults:
+  - /schema/metric/mmd@_here_
+  - /schema/kernel/gaussian@kernel
+  - _self_
+
+unbiased: true
+kernel:
+  bandwidths: [0.1, 0.2, 0.5, 1.0]

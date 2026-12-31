@@ -11,7 +11,6 @@ Repeat the same command to resume. Use another output path to change sizes.
 
 import argparse
 import csv
-import hashlib
 import io
 import json
 import subprocess
@@ -20,10 +19,11 @@ from pathlib import Path
 import numpy as np
 from hydra import compose, initialize
 from loguru import logger
-from omegaconf import OmegaConf
 
 from src.schema import register_configs
 from src.schema.data import DatasetConfig
+from src.utils.files import write_json
+from src.utils.hydra import typed_config
 
 
 def dataset_config(name: str) -> DatasetConfig:
@@ -31,26 +31,10 @@ def dataset_config(name: str) -> DatasetConfig:
     register_configs()
     with initialize(config_path="../../configs"):
         config = compose(config_name="prepare", overrides=[f"dataset={name}"])
-        dataset = OmegaConf.to_object(config.dataset)
-
-    if not isinstance(dataset, DatasetConfig):
-        raise TypeError("Expected DatasetConfig")
-
-    return dataset
+        return typed_config(config.dataset, DatasetConfig)
 
 
 SSH = ["ssh", "-o", "BatchMode=yes"]
-
-
-def checksum(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def write_json(path: Path, data: object) -> None:
-    temp = path.with_suffix(".json.part")
-    temp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    temp.replace(path)
 
 
 def fetch_array(
@@ -190,19 +174,11 @@ def main() -> None:
     dest = args.output.resolve()
     dest.mkdir(parents=True, exist_ok=True)
 
-    if local.download_manifest is None:
-        raise ValueError("Missing download manifest path")
-
     # Preserve the original CLI aliases without assigning experimental splits.
     sizes = {
         "dataset_03_20260706_N1000000": args.train,
         "dataset_03_20260703_N100000": args.validation,
     }
-    locations = {path.name: path for path in remote.synthetic}
-    downloads = {
-        path.name: (str(locations[path.name]), sizes[path.name]) for path in local.synthetic
-    }
-
     sources = {
         "experimental": (
             str(remote.experimental_images.parent),
@@ -216,8 +192,9 @@ def main() -> None:
         ),
     }
 
-    for path in local.synthetic:
-        source, count = downloads[path.name]
+    for name, count in sizes.items():
+        source = str(remote.synthetic_root / name)
+        path = local.synthetic_root / name
         synthetic(args.host, root=remote.root, source=source, dest=dest / path, count=count)
 
     for name, (folder, images, csv_name) in sources.items():
@@ -232,32 +209,7 @@ def main() -> None:
         )
         logger.info("{} images verified", count)
 
-    files = sorted(
-        p for group in (*sources, "synthetic") for p in (dest / group).rglob("*") if p.is_file()
-    )
-    manifest = {
-        "source": f"{args.host}:{remote.root}",
-        "photos": {k: {"folder": v[0], "images": v[1], "csv": v[2]} for k, v in sources.items()},
-        "synthetic": {
-            k: {
-                "folder": source,
-                "shard": 0,
-                "rows": [0, count],
-                "stop_exclusive": True,
-            }
-            for k, (source, count) in downloads.items()
-        },
-        "sha256": {str(p.relative_to(dest)): checksum(p) for p in files},
-    }
-
-    path = dest / local.download_manifest
-    if path.exists() and json.loads(path.read_text()) != manifest:
-        raise ValueError(
-            "Dataset differs from the original manifest. Check inputs or use a new --output."
-        )
-
-    write_json(path, manifest)
-    logger.info("Verified {} files in {}", len(files), dest)
+    logger.info("PLB development data ready in {}", dest)
 
 
 if __name__ == "__main__":

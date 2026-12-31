@@ -7,7 +7,7 @@ from jaxtyping import Float32
 from torch import Tensor
 
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
-from src.evaluation.translation import Translator
+from src.evaluation.runner import TranslationRunner
 from src.schema.image_sets import (
     DerivedImageSetConfig,
     MultiplyConfig,
@@ -28,20 +28,18 @@ class Perturbation(Protocol):
 
 
 def _resolve_translator(
-    step: TranslateConfig, translators: Mapping[str, Translator] | None, *, name: str
-) -> Translator:
-    if not translators or step.translator not in translators:
-        raise ValueError(f"Unknown translator {step.translator} for {name}")
-
-    translator = translators[step.translator]
+    step: TranslateConfig, translator: TranslationRunner | None, *, name: str
+) -> TranslationRunner:
+    if translator is None:
+        raise ValueError(f"Missing translation model for {name}")
     if step.direction not in translator.directions:
-        raise ValueError(f"{step.translator} does not support {step.direction}")
+        raise ValueError(f"Translation model does not support {step.direction} for {name}")
 
     return translator
 
 
 def validate_transforms(
-    spec: DerivedImageSetConfig, *, name: str, translators: Mapping[str, Translator] | None
+    spec: DerivedImageSetConfig, *, name: str, translator: TranslationRunner | None
 ) -> list[str]:
     """Validate transforms and return any additional image set dependencies."""
     dependencies: list[str] = []
@@ -51,7 +49,7 @@ def validate_transforms(
     for step in spec.steps:
         match step:
             case TranslateConfig():
-                _resolve_translator(step, translators, name=name)
+                _resolve_translator(step, translator, name=name)
             case MultiplyConfig():
                 dependencies.append(step.other)
             case PerturbationConfig():
@@ -70,16 +68,16 @@ def apply_transform(
     name: str,
     seed: int,
     image_sets: Mapping[str, ImageSet] | None,
-    translators: Mapping[str, Translator] | None,
+    translator: TranslationRunner | None,
 ) -> Float32[Tensor, "m 1 h w"]:
     """Apply one step, keeping repeated draws adjacent in source order."""
     match step:
         case TranslateConfig():
-            translator = _resolve_translator(step, translators, name=name)
+            runner = _resolve_translator(step, translator, name=name)
             if step.num_samples_per_input is not None:
                 images = images.repeat_interleave(step.num_samples_per_input, dim=0)
 
-            result = translator.translate(images, direction=step.direction, seed=seed)
+            result = runner.translate(images, direction=step.direction, seed=seed)
 
         case MultiplyConfig():
             if image_sets is None or step.other not in image_sets:

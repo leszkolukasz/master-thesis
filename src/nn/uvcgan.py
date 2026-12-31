@@ -1,21 +1,20 @@
-"""PLB generator inference for evaluation smoke tests."""
+"""Bidirectional PLB generators shared by training and inference."""
 
 from collections.abc import Callable
 
 import torch
 from jaxtyping import Float32
-from loguru import logger
 from torch import Tensor
 
 from external.PLB.common.abstract_model import init_weights
 from external.PLB.uvcgan.models.generator.vitunet import ViTUNetGenerator
-from src.evaluation.translation import TranslationModel
+from src.nn.translation import TranslationModel
 from src.schema.translators import Direction
 from src.utils.typecheck import runtime_check
 
 
-class RandomUVCGAN(TranslationModel):
-    """Run two independently initialized PLB generators without pretrained weights."""
+class UVCGAN(TranslationModel):
+    """Translate SPIRE and TEM images with a separate PLB generator per direction."""
 
     directions: frozenset[Direction] = frozenset({"forward", "reverse"})
 
@@ -27,7 +26,6 @@ class RandomUVCGAN(TranslationModel):
         seed: int,
     ) -> None:
         super().__init__()
-        logger.warning("UVCGAN uses random weights. Scores are for pipeline checks only.")
 
         # Build both networks in PLB order without consuming the caller's CPU RNG.
         with torch.random.fork_rng(devices=[]):

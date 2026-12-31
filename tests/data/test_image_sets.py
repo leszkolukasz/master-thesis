@@ -1,11 +1,9 @@
 import random
 from graphlib import CycleError
-from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
-from hydra import compose, initialize_config_dir
 from jaxtyping import Float32
 from omegaconf import OmegaConf
 
@@ -13,23 +11,18 @@ from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from external.PLB.regression.src.plbregression import noise
 from src.data.datasets.experimental import ExperimentalMetadata
 from src.evaluation.image_sets import derivation_order, derive_image_set, sample_tem_records
-from src.evaluation.translation import TranslationModel, Translator
+from src.evaluation.runner import TranslationRunner
 from src.integrations.plb.perturbations import gaussian_blur, gaussian_noise, microscopic_noise
-from src.schema import register_configs
+from src.nn.translation import TranslationModel
 from src.schema.image_sets import DerivedImageSetConfig, ImageSetsConfig
 from src.schema.translators import Direction
 from src.utils.typecheck import runtime_check
+from tests.test_evaluate import evaluate_config
 
 
 @pytest.fixture
 def calibration() -> ImageSetsConfig:
-    register_configs()
-    directory = Path(__file__).resolve().parents[2] / "configs"
-    with initialize_config_dir(config_dir=str(directory)):
-        cfg = compose(config_name="evaluate")
-        settings = OmegaConf.to_object(cfg.image_sets)
-    assert isinstance(settings, ImageSetsConfig)
-    return settings
+    return evaluate_config("preset=calibration").evaluation.image_sets
 
 
 def test_tem_group_sampling() -> None:
@@ -185,7 +178,6 @@ def test_translation_pipeline(calibration: ImageSetsConfig) -> None:
       - type: gaussian_noise
         sigma: 0.05
       - type: translate
-        translator: inverter
         direction: forward
         num_samples_per_input: 3
       - type: gaussian_blur
@@ -194,13 +186,13 @@ def test_translation_pipeline(calibration: ImageSetsConfig) -> None:
     spec = OmegaConf.to_object(OmegaConf.merge(OmegaConf.structured(DerivedImageSetConfig), config))
     assert isinstance(spec, DerivedImageSetConfig)
     calibration.derived["generated"] = spec
-    models = {"inverter": Translator(model=Inverter(), batch_size=2, device="cpu")}
-    assert "generated" in derivation_order(calibration, translators=models)
+    translator = TranslationRunner(model=Inverter(), batch_size=2, device="cpu")
+    assert "generated" in derivation_order(calibration, translator=translator)
 
     images = torch.linspace(0, 1, 128).reshape(2, 1, 8, 8)
     ids = ("a", "b")
     parent = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=("m", "n"))
-    result = derive_image_set(parent, name="generated", spec=spec, seed=7, translators=models)
+    result = derive_image_set(parent, name="generated", spec=spec, seed=7, translator=translator)
     noisy = derive_image_set(
         parent,
         name="noise",
@@ -218,14 +210,14 @@ def test_translation_pipeline(calibration: ImageSetsConfig) -> None:
 def test_translation_validation(calibration: ImageSetsConfig) -> None:
     calibration.derived["generated"] = DerivedImageSetConfig(
         source="synthetic",
-        transforms=[{"type": "translate", "translator": "inverter", "direction": "reverse"}],
+        transforms=[{"type": "translate", "direction": "reverse"}],
     )
-    with pytest.raises(ValueError, match="Unknown translator"):
+    with pytest.raises(ValueError, match="Missing translation model"):
         derivation_order(calibration)
     with pytest.raises(ValueError, match="does not support reverse"):
         derivation_order(
             calibration,
-            translators={"inverter": Translator(model=Inverter(), batch_size=2, device="cpu")},
+            translator=TranslationRunner(model=Inverter(), batch_size=2, device="cpu"),
         )
 
 
@@ -291,22 +283,16 @@ class StochasticTranslator(TranslationModel):
 
 
 def test_stochastic_draws_share_one_reproducible_stream() -> None:
-    model = Translator(model=StochasticTranslator(), batch_size=2, device="cpu")
+    model = TranslationRunner(model=StochasticTranslator(), batch_size=2, device="cpu")
     spec = DerivedImageSetConfig(
         source="synthetic",
-        transforms=[
-            dict(
-                type="translate", translator="sampler", direction="forward", num_samples_per_input=3
-            )
-        ],
+        transforms=[dict(type="translate", direction="forward", num_samples_per_input=3)],
     )
     ids = ("a", "b")
     parent = ImageSet(images=torch.zeros(2, 1, 4, 4), sample_ids=ids, source_ids=ids, group_ids=ids)
 
     def draw(seed: int) -> ImageSet:
-        return derive_image_set(
-            parent, name="translated", spec=spec, seed=seed, translators={"sampler": model}
-        )
+        return derive_image_set(parent, name="translated", spec=spec, seed=seed, translator=model)
 
     state = torch.get_rng_state()
     result = draw(42)

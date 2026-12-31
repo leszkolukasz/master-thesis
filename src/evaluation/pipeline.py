@@ -1,33 +1,44 @@
 """Construct PLB evaluation components from a composed Hydra experiment."""
 
 from collections.abc import Mapping
-
-import torch
+from dataclasses import dataclass
+from typing import Literal
 
 from external.PLB.evaluation.src.plbevaluation.evaluator import (
+    EvaluationResult,
     Evaluator,
     TwoSampleEvaluation,
     TwoSampleMetric,
 )
 from external.PLB.evaluation.src.plbevaluation.extractors import Extractor, FeatureCache
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
-from src.evaluation.translation import TranslationModel, Translator
-from src.schema import EvaluateConfig
-from src.schema.image_sets import TranslateConfig
+from src.evaluation.image_sets import (
+    EvaluationInputs,
+    derivation_order,
+    derive_image_sets,
+    sample_image_sets,
+)
+from src.evaluation.runner import TranslationRunner
+from src.schema import EvaluateConfig, ExperimentConfig
+from src.schema.evaluation import EvaluationConfig, TwoSampleEvaluationConfig
+from src.training.checkpoints import load_translation_model
+from src.utils.device import resolve_device
 from src.utils.hydra import typed_instantiate
 
 
-def build_evaluator(config: EvaluateConfig) -> Evaluator:
+def build_evaluator(
+    config: EvaluationConfig, comparisons: dict[str, TwoSampleEvaluationConfig]
+) -> Evaluator:
     """Instantiate each selected metric and its kernel once across comparisons."""
-    comparisons = {
+    evaluations = {
         name: TwoSampleEvaluation(
             reference=spec.reference, candidates=spec.candidates, metrics=spec.metrics
         )
-        for name, spec in config.evaluations.items()
+        for name, spec in comparisons.items()
     }
     selected = {
         metric
-        for comparison in comparisons.values()
+        for comparison in evaluations.values()
         for names in comparison.metrics.values()
         for metric in names
     }
@@ -36,37 +47,34 @@ def build_evaluator(config: EvaluateConfig) -> Evaluator:
         for name, spec in config.metrics.items()
         if name in selected
     }
-    return Evaluator(metrics=metrics, evaluations=comparisons)
+    return Evaluator(metrics=metrics, evaluations=evaluations)
 
 
-def _resolve_device(device: str) -> str:
-    if device == "auto":
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    return device
+def load_checkpoint_runner(config: EvaluateConfig) -> TranslationRunner | None:
+    """Load the standalone evaluation checkpoint once for all translated image sets."""
+    checkpoint = config.checkpoint
+    if checkpoint.path is None and checkpoint.run_id is None:
+        return None
+
+    model = load_translation_model(
+        checkpoint.path,
+        run_id=checkpoint.run_id,
+        checkpoint_root=config.storage.checkpoints,
+    )
+    return TranslationRunner(
+        model=model,
+        batch_size=config.evaluation.batch_size,
+        device=resolve_device(config.evaluation.device),
+    )
 
 
-def build_translators(config: EvaluateConfig) -> dict[str, Translator]:
-    """Share one model per translator name across all derived sets."""
-    selected = {
-        step.translator
-        for spec in config.image_sets.derived.values()
-        for step in spec.steps
-        if isinstance(step, TranslateConfig)
-    }
-    return {
-        name: Translator(
-            model=typed_instantiate[TranslationModel](spec),
-            batch_size=config.batch_size,
-            device=_resolve_device(config.device),
-        )
-        for name, spec in config.translators.items()
-        if name in selected
-    }
-
-
-def build_feature_cache(config: EvaluateConfig, fixed_sets: Mapping[str, ImageSet]) -> FeatureCache:
+def build_feature_cache(
+    config: EvaluationConfig,
+    comparisons: dict[str, TwoSampleEvaluationConfig],
+    fixed_sets: Mapping[str, ImageSet],
+) -> FeatureCache:
     """Load only requested encoders and keep generator outputs out of the fixed cache."""
-    selected = {name for evaluation in config.evaluations.values() for name in evaluation.metrics}
+    selected = {name for evaluation in comparisons.values() for name in evaluation.metrics}
     extractors = {
         name: typed_instantiate[Extractor](spec)
         for name, spec in config.extractors.items()
@@ -76,5 +84,72 @@ def build_feature_cache(config: EvaluateConfig, fixed_sets: Mapping[str, ImageSe
         fixed_sets=fixed_sets,
         extractors=extractors,
         batch_size=config.batch_size,
-        device=_resolve_device(config.device),
+        device=resolve_device(config.device),
+    )
+
+
+@dataclass(frozen=True)
+class EvaluationOutput:
+    """Scores and the exact images used to compute them, available for preview."""
+
+    results: list[EvaluationResult]
+    image_sets: dict[str, ImageSet]
+
+
+class ModelEvaluation:
+    """Cache fixed inputs and recompute derived sets for each model evaluation."""
+
+    def __init__(
+        self,
+        config: EvaluationConfig,
+        *,
+        comparisons: dict[str, TwoSampleEvaluationConfig],
+        inputs: EvaluationInputs,
+        seed: int,
+        translator: TranslationRunner | None,
+    ) -> None:
+        self.graph = config.image_sets
+        self.seed = seed
+        self.inputs = inputs
+        self.evaluator = build_evaluator(config, comparisons)
+        self.translator = translator
+        self.cache = build_feature_cache(config, comparisons, inputs.image_sets)
+
+    def evaluate(self, translator: TranslationRunner | None = None) -> EvaluationOutput:
+        """Apply translations once and scope derived features to this call."""
+        active = translator if translator is not None else self.translator
+        derived = derive_image_sets(
+            self.inputs.image_sets,
+            graph=self.graph,
+            order=derivation_order(self.graph, translator=active),
+            seed=self.seed,
+            translator=active,
+        )
+
+        with self.cache.evaluation(derived) as features:
+            results = self.evaluator.evaluate(features)
+
+        return EvaluationOutput(results=results, image_sets=self.inputs.image_sets | derived)
+
+
+def prepare_evaluation(
+    config: ExperimentConfig,
+    *,
+    split: Literal["validation", "test"],
+    comparisons: dict[str, TwoSampleEvaluationConfig],
+    translator: TranslationRunner | None = None,
+) -> ModelEvaluation:
+    """Sample a manifest partition once for standalone, validation or test evaluation."""
+    inputs = sample_image_sets(
+        config,
+        manifest_directory=config.manifest_directory,
+        split=split,
+        image_sets=config.evaluation.image_sets,
+    )
+    return ModelEvaluation(
+        config=config.evaluation,
+        comparisons=comparisons,
+        inputs=inputs,
+        seed=config.seed,
+        translator=translator,
     )

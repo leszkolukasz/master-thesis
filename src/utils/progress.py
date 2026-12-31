@@ -50,7 +50,7 @@ class _StepColumn(ProgressColumn):
 
 
 @contextmanager
-def _progress_session() -> Generator[Progress]:
+def progress_session() -> Generator[Progress]:
     """Share one Rich live display across nested steps, tracks and downloads."""
     global _ACTIVE_PROGRESS, _PROGRESS_DEPTH
     if _ACTIVE_PROGRESS is not None:
@@ -102,7 +102,7 @@ class track[T]:
             self._progress.update(self._task_id, detail=self._detail)
 
     def __iter__(self) -> Iterator[T]:
-        with _progress_session() as progress:
+        with progress_session() as progress:
             self._progress = progress
             self._task_id = progress.add_task(
                 self._description,
@@ -131,7 +131,7 @@ def log_step(title: str, *, spinner: bool = True) -> Generator[None]:
     start = time.perf_counter()
     try:
         if spinner:
-            with _progress_session() as progress:
+            with progress_session() as progress:
                 task_id = progress.add_task(title, total=None, detail="", prefix=_prefix())
                 try:
                     yield

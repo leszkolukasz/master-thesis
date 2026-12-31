@@ -1,6 +1,7 @@
-"""Translation directions and generator configurations."""
+"""Translation directions, inference model configs and checkpoint references."""
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from omegaconf import MISSING
@@ -9,7 +10,7 @@ type Direction = Literal["forward", "reverse"]
 
 
 @dataclass
-class TranslatorConfig:
+class ModelConfig:
     _target_: str = MISSING
 
 
@@ -35,8 +36,14 @@ class ViTUNetConfig:
 
 
 @dataclass
-class RandomUVCGANConfig(TranslatorConfig):
-    _target_: str = "src.integrations.plb.uvcgan.RandomUVCGAN"
+class UVCGANConfig(ModelConfig):
+    _target_: str = "src.nn.uvcgan.UVCGAN"
     generator: ViTUNetConfig = MISSING
     seed: int = MISSING
     init_gain: float = MISSING
+
+
+@dataclass
+class CheckpointConfig:
+    path: Path | None = None
+    run_id: str | None = None

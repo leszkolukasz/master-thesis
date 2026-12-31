@@ -19,11 +19,15 @@ from src.data.datasets.experimental import (
     ExperimentalDataset,
     ExperimentalMetadata,
 )
-from src.data.datasets.synthetic import SyntheticDataset
-from src.data.manifests import Manifest, load_background_splits, load_experimental_splits
+from src.data.manifests import (
+    Manifest,
+    load_background_splits,
+    load_experimental_splits,
+    load_synthetic_dataset,
+)
 from src.data.types import CrystalParameters
+from src.evaluation.runner import TranslationRunner
 from src.evaluation.transforms import apply_transform, validate_transforms
-from src.evaluation.translation import Translator
 from src.integrations.plb.transforms import evaluation_transform
 from src.schema import BaseConfig
 from src.schema.image_sets import DerivedImageSetConfig, ImageSetsConfig
@@ -73,7 +77,7 @@ def sample_tem_records(
 
 
 def derivation_order(
-    config: ImageSetsConfig, *, translators: Mapping[str, Translator] | None = None
+    config: ImageSetsConfig, *, translator: TranslationRunner | None = None
 ) -> list[str]:
     """Check all set references before loading data and return derived names in dependency order."""
     duplicates = config.sampled.keys() & config.derived.keys()
@@ -89,7 +93,7 @@ def derivation_order(
         if spec.source not in names:
             raise ValueError(f"Unknown source {spec.source} for {name}")
 
-        additional = validate_transforms(spec, name=name, translators=translators)
+        additional = validate_transforms(spec, name=name, translator=translator)
         for other in additional:
             if other not in names:
                 raise ValueError(f"Unknown multiplier {other} for {name}")
@@ -100,31 +104,21 @@ def derivation_order(
     ]
 
 
-def build_image_sets(
+def sample_image_sets(
     config: BaseConfig,
     *,
     manifest_directory: Path,
     split: Literal["validation", "test"],
     image_sets: ImageSetsConfig,
-    translators: Mapping[str, Translator] | None = None,
 ) -> EvaluationInputs:
-    """Materialize fixed crops from one manifest split without touching global RNGs.
-
-    Args:
-        config: Dataset paths, physical preprocessing and sampling seed.
-        manifest_directory: Versioned directory written by prepare.
-        split: Evaluation partition shared by all sampled sets.
-        image_sets: Sample counts and source datasets keyed by set name.
-        translators: Named models shared by all translation steps.
-    """
-    derived_names = derivation_order(image_sets, translators=translators)
+    """Load fixed samples and labels without applying the derived transformations."""
     if split not in ("validation", "test"):
         raise ValueError("Expected validation or test split")
 
     if not (manifest_directory / "metadata.json").is_file():
         raise FileNotFoundError(f"Missing manifest in {manifest_directory}. Run 'just prepare'.")
 
-    manifest = Manifest.model_validate_json((manifest_directory / "metadata.json").read_bytes())
+    manifest = Manifest.load(manifest_directory)
     if manifest.min_size_nm != config.preprocessing.image_size_nm:
         raise ValueError("Field of view differs from the manifest")
 
@@ -141,17 +135,6 @@ def build_image_sets(
         config, manifest_directory=manifest_directory, split=split, image_sets=image_sets
     )
     prepared_sets = synthetic.image_sets | experimental | backgrounds
-
-    for name in track(derived_names, "Deriving image sets"):
-        spec = image_sets.derived[name]
-        prepared_sets[name] = derive_image_set(
-            prepared_sets[spec.source],
-            name=name,
-            spec=spec,
-            image_sets=prepared_sets,
-            seed=config.seed,
-            translators=translators,
-        )
 
     return EvaluationInputs(
         image_sets=prepared_sets, parameters_by_source=synthetic.parameters_by_source
@@ -172,19 +155,9 @@ def sample_synthetic_sets(
         return EvaluationInputs(image_sets={}, parameters_by_source={})
 
     transform = evaluation_transform(config.preprocessing)
-    source = manifest.synthetic.get(split)
-    if source is None:
-        raise ValueError(f"Manifest has no SPIRE {split} source")
-
-    directory = config.dataset.root / source.directory
-    metadata_digest = hashlib.sha256((directory / "metadata.json").read_bytes()).hexdigest()
-    if metadata_digest != source.metadata_sha256:
-        raise ValueError("SPIRE metadata changed")
-
-    synthetic = SyntheticDataset(directory=directory, transform=transform)
-    if len(synthetic) != source.samples:
-        raise ValueError("SPIRE sample count differs from the manifest")
-
+    synthetic = load_synthetic_dataset(
+        manifest, root=config.dataset.root, split=split, transform=transform
+    )
     rng = torch.Generator().manual_seed(config.seed)
     indices = iter(shuffled_indices(len(synthetic), sum(sample_counts.values()), rng))
     for name, n_projections in sorted(sample_counts.items()):
@@ -280,6 +253,30 @@ def sample_background_sets(
     return prepared
 
 
+def derive_image_sets(
+    fixed: Mapping[str, ImageSet],
+    *,
+    graph: ImageSetsConfig,
+    order: list[str],
+    seed: int,
+    translator: TranslationRunner | None,
+) -> dict[str, ImageSet]:
+    """Evaluate the validated graph in dependency order without changing fixed inputs."""
+    available = dict(fixed)
+    for name in track(order, "Deriving image sets"):
+        spec = graph.derived[name]
+        available[name] = derive_image_set(
+            available[spec.source],
+            name=name,
+            spec=spec,
+            image_sets=available,
+            seed=seed,
+            translator=translator,
+        )
+
+    return {name: available[name] for name in order}
+
+
 def derive_image_set(
     parent: ImageSet,
     *,
@@ -287,7 +284,7 @@ def derive_image_set(
     spec: DerivedImageSetConfig,
     seed: int,
     image_sets: Mapping[str, ImageSet] | None = None,
-    translators: Mapping[str, Translator] | None = None,
+    translator: TranslationRunner | None = None,
 ) -> ImageSet:
     """Apply ordered steps. Repeated draws stay adjacent to their source in input order."""
     images = parent.images
@@ -297,7 +294,7 @@ def derive_image_set(
         step_seed = int.from_bytes(hashlib.sha256(seed_key).digest()[:8], "big")
 
         images = apply_transform(
-            images, step, name=name, seed=step_seed, image_sets=image_sets, translators=translators
+            images, step, name=name, seed=step_seed, image_sets=image_sets, translator=translator
         )
 
     draws_per_source = len(images) // len(parent.images)

@@ -1,0 +1,12 @@
+defaults:
+  - /generate_spire_template@_here_
+  - base
+  - _self_
+
+template: dataset_03_20260703_N100000
+spire:
+  build_dir: ${storage.spire_cache}
+  name: ${spire_name}
+  seed: 20261231
+  samples: 256
+  workers: 6

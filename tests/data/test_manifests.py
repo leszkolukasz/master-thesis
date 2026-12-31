@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -21,10 +22,13 @@ from tests.test_prepare import prepare_config
 
 @pytest.fixture
 def config(tmp_path: Path) -> PrepareConfig:
+    return make_manifest_config(tmp_path)
+
+
+def make_manifest_config(tmp_path: Path) -> PrepareConfig:
     config = prepare_config(
         f"dataset.root={tmp_path}",
         f"storage.manifests={tmp_path}/manifests",
-        "dataset.download_manifest=null",
     )
     metadata = tmp_path / config.dataset.experimental_metadata
     metadata.parent.mkdir()
@@ -40,7 +44,7 @@ def config(tmp_path: Path) -> PrepareConfig:
         rows.append(f"{index}.png,fixture,{index}.png,0.02,4,4")
     (tmp_path / config.dataset.background_metadata).write_text("\n".join(rows))
 
-    for source in config.dataset.synthetic:
+    for source in config.synthetic_directories.values():
         (tmp_path / source).mkdir(parents=True)
         (tmp_path / source / "metadata.json").write_text("{}")
 
@@ -57,8 +61,23 @@ def prepare(config: PrepareConfig) -> Path:
         background_records=read_background_records(
             config.dataset, config.preprocessing.image_size_nm
         ),
-        synthetic_sample_counts={source: 10 for source in config.dataset.synthetic},
+        synthetic_sample_counts={source: 10 for source in config.synthetic_directories.values()},
     )
+
+
+def test_prepare_preserves_legacy_manifest_bytes(config: PrepareConfig) -> None:
+    directory = prepare(config)
+    path = directory / "metadata.json"
+    metadata = json.loads(path.read_bytes())
+    assert "download_manifest_sha256" not in metadata
+
+    metadata["download_manifest_sha256"] = "a" * 64
+    original = json.dumps(metadata).encode()
+    path.write_bytes(original)
+
+    assert prepare(config) == directory
+    assert path.read_bytes() == original
+    assert load_experimental_splits(directory, config.dataset)
 
 
 def test_grouped_split_is_independent_of_csv_order(config: PrepareConfig) -> None:
@@ -78,7 +97,7 @@ def test_grouped_split_is_independent_of_csv_order(config: PrepareConfig) -> Non
     assert load_experimental_splits(directory, config.dataset) == splits
 
     config.seed += 1
-    with pytest.raises(FileExistsError, match="manifest.name"):
+    with pytest.raises(FileExistsError, match="manifest_name"):
         prepare(config)
     assert load_experimental_splits(directory, config.dataset) == splits
 
@@ -149,7 +168,7 @@ def test_random_splits_and_background_draws(config: PrepareConfig) -> None:
     spec.num_samples = 3
     assert len(set(draw().source_ids)) == 3
 
-    config.manifest.name = "new_seed"
+    config.manifest_name = "new_seed"
     new_directory = prepare(config)
     new_backgrounds = load_background_splits(new_directory, config.dataset)
     new_experimental = load_experimental_splits(new_directory, config.dataset)

@@ -1,10 +1,8 @@
-import hashlib
-import json
 from pathlib import Path
 
 import hydra
 from loguru import logger
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 
 from src.data.datasets.experimental import (
     BackgroundDataset,
@@ -16,35 +14,9 @@ from src.data.datasets.synthetic import SyntheticDataset
 from src.data.manifests import load_experimental_splits, save_manifest
 from src.schema import PrepareConfig, register_configs
 from src.utils import setup_logging
-from src.utils.progress import log_step, track
-from src.utils.typecheck import configure_runtime_typecheck, runtime_check
-
-
-@runtime_check
-def validate_dataset(config: PrepareConfig) -> int:
-    root = config.dataset.root.resolve()
-    if config.dataset.download_manifest is None:
-        raise ValueError("Missing download manifest path")
-    manifest = root / config.dataset.download_manifest
-    if not manifest.is_file():
-        raise FileNotFoundError(f"Missing {manifest}. Run 'just download' or set dataset.root.")
-
-    entries = json.loads(manifest.read_text()).get("sha256")
-    if not isinstance(entries, dict) or not entries:
-        raise ValueError(f"Missing file checksums in {manifest}")
-
-    for name in track(sequence=sorted(entries), description="Checking files"):
-        path = (root / name).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
-            raise ValueError(f"Missing or invalid file: {name}")
-
-        if config.verify_checksums:
-            with path.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != entries[name]:
-                    raise ValueError(f"Checksum mismatch: {name}")
-
-    return len(entries)
-
+from src.utils.hydra import typed_config
+from src.utils.progress import log_step
+from src.utils.typecheck import configure_runtime_typecheck
 
 register_configs()
 
@@ -53,23 +25,22 @@ register_configs()
 def main(cfg: DictConfig) -> None:
     from src.integrations.plb.transforms import evaluation_transform
 
-    config = OmegaConf.to_object(cfg)
-    if not isinstance(config, PrepareConfig):
-        raise TypeError("Expected PrepareConfig")
+    config = typed_config(cfg, PrepareConfig)
 
     setup_logging()
     configure_runtime_typecheck(config.typecheck)
     dataset = config.dataset
     transform = evaluation_transform(config.preprocessing)
 
-    if dataset.download_manifest is not None:
-        with log_step("Validating PLB download"):
-            checked_file_count = validate_dataset(config)
-            logger.info("Checked {} files under {}", checked_file_count, dataset.root)
-
     with log_step("Checking SPIRE and TEM inputs"):
         synthetic_sample_counts: dict[Path, int] = {}
-        for synthetic_directory in dataset.synthetic:
+        for split, synthetic_directory in config.synthetic_directories.items():
+            if not (dataset.root / synthetic_directory / "metadata.json").is_file():
+                hint = " Run 'just generate_spire' first." if split == "test" else ""
+                raise FileNotFoundError(
+                    f"Missing SPIRE {split} source {synthetic_directory}.{hint}"
+                )
+
             synthetic = SyntheticDataset(
                 directory=dataset.root / synthetic_directory,
                 transform=transform,

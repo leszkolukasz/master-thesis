@@ -57,7 +57,6 @@ class MultiplyConfig(TransformConfig):
 
 class TranslateConfig(TransformConfig):
     type: Literal["translate"]
-    translator: str = Field(pattern=r"\S")
     direction: Direction
     num_samples_per_input: int | None = Field(default=None, ge=1)
 
@@ -90,9 +89,39 @@ class ImageSetsConfig:
     sampled: dict[str, SampledImageSetConfig] = MISSING
     derived: dict[str, DerivedImageSetConfig] = field(default_factory=dict)
 
+    def select(self, names: set[str]) -> "ImageSetsConfig":
+        """Keep requested sets and their transitive sources, including background multipliers."""
+        pending = list(names)
+        required: set[str] = set()
+        while pending:
+            name = pending.pop()
+            if name in required:
+                continue
+
+            required.add(name)
+            if name in self.derived:
+                spec = self.derived[name]
+                pending.append(spec.source)
+                pending.extend(
+                    step.other for step in spec.steps if isinstance(step, MultiplyConfig)
+                )
+
+        return ImageSetsConfig(
+            sampled={key: spec for key, spec in self.sampled.items() if key in required},
+            derived={key: spec for key, spec in self.derived.items() if key in required},
+        )
+
     def counts(
         self, dataset: Literal["synthetic", "experimental", "backgrounds"]
     ) -> dict[str, int]:
         return {
             name: spec.num_samples for name, spec in self.sampled.items() if spec.dataset == dataset
         }
+
+    @property
+    def uses_translation(self) -> bool:
+        return any(
+            isinstance(step, TranslateConfig)
+            for spec in self.derived.values()
+            for step in spec.steps
+        )

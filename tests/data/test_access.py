@@ -81,7 +81,7 @@ def test_tem_physical_filter(tmp_path: Path) -> None:
 
 def test_full_dataset_config() -> None:
     config = prepare_config("dataset=plb")
-    assert config.dataset.download_manifest is None
+    assert config.dataset.name == "plb"
     assert config.preprocessing.image_size_nm == 192
 
 

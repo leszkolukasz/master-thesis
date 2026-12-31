@@ -43,7 +43,7 @@ def test_tracker_inherits_evaluation_tags(tracker: str) -> None:
         == config.tags
         == [
             "dataset:plb_dev",
-            "experiment:calibration",
+            "evaluation:calibration",
             f"tracker:{tracker}",
         ]
     )
@@ -51,31 +51,33 @@ def test_tracker_inherits_evaluation_tags(tracker: str) -> None:
 
 def test_calibration(tmp_path: Path) -> None:
     config = evaluate_config(
-        "experiment=calibration",
+        "preset=calibration",
         f"storage.manifests={tmp_path}",
-        "device=cpu",
-        "batch_size=2",
-        "metrics.gaussian_mmd.kernel.bandwidths=[0.25,0.75]",
+        "evaluation.device=cpu",
+        "evaluation.batch_size=2",
+        "evaluation.metrics.gaussian_mmd.kernel.bandwidths=[0.25,0.75]",
     )
-    assert isinstance(config.extractors["dino"], DinoConfig)
+    assert isinstance(config.evaluation.extractors["dino"], DinoConfig)
     assert config.split == "validation"
-    assert config.manifest_name == f"{config.dataset.name}_v3"
+    assert config.manifest_name == f"{config.dataset.name}_v4"
 
-    evaluator = build_evaluator(config)
+    evaluator = build_evaluator(config.evaluation, config.comparisons)
     gaussian = evaluator.metrics["gaussian_mmd"]
     polynomial = evaluator.metrics["polynomial_mmd"]
     assert isinstance(gaussian, MMD) and isinstance(gaussian.kernel, GaussianKernel)
     assert gaussian.kernel.bandwidths == (0.25, 0.75)
     assert isinstance(polynomial, MMD) and isinstance(polynomial.kernel, PolynomialKernel)
 
-    spec = config.evaluations["realism"]
-    config.extractors["dino_140"] = replace(config.extractors["dino"], image_size=140)
+    spec = config.comparisons["realism"]
+    config.evaluation.extractors["dino_140"] = replace(
+        config.evaluation.extractors["dino"], image_size=140
+    )
     spec.metrics["dino_140"] = ["polynomial_mmd"]
     sets: dict[str, ImageSet] = {}
-    for i, name in enumerate([spec.reference, *spec.candidates]):
+    for i, name in enumerate(config.evaluation.image_sets.sampled):
         ids = tuple(f"{name}-{j}" for j in range(3))
         sets[name] = ImageSet(
-            images=torch.full((3, 1, 4, 4), i / 10),
+            images=torch.full((3, 1, 96, 96), i / 10),
             sample_ids=ids,
             source_ids=ids,
             group_ids=ids,
@@ -87,7 +89,7 @@ def test_calibration(tmp_path: Path) -> None:
     tracker = Mock(spec=ExperimentTracker)
     inputs = EvaluationInputs(image_sets=sets, parameters_by_source={})
     with (
-        patch("src.scripts.evaluate.build_image_sets", return_value=inputs),
+        patch("src.evaluation.pipeline.sample_image_sets", return_value=inputs),
         patch(
             "timm.create_model",
             return_value=torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(1), torch.nn.Flatten()),
@@ -121,9 +123,10 @@ def test_calibration(tmp_path: Path) -> None:
     "override",
     [
         "split=train",
-        "metrics.gaussian_mmd.kernel.degree=3",
-        "extractors.dino.image_size=bad",
-        "evaluations.realism.type=single",
+        "preset=typo",
+        "evaluation.metrics.gaussian_mmd.kernel.degree=3",
+        "evaluation.extractors.dino.image_size=bad",
+        "comparisons.realism.type=single",
     ],
 )
 def test_bad_override(override: str) -> None:
@@ -134,10 +137,11 @@ def test_bad_override(override: str) -> None:
 @pytest.mark.parametrize(
     ("override", "message"),
     [
-        ("batch_size=0", "batch size"),
-        ("evaluations.realism.reference=typo", "Unknown image set"),
-        ("evaluations.realism.metrics.dino=[unknown]", "Unknown metric"),
-        ("+evaluations.realism.metrics.typo=[gaussian_mmd]", "Unknown extractor"),
+        ("evaluation.batch_size=0", "batch size"),
+        ("+comparisons.realism.metrics.cem=[gaussian_mmd]", "checkpoint_path"),
+        ("comparisons.realism.reference=typo", "Unknown image set"),
+        ("comparisons.realism.metrics.dino=[unknown]", "Unknown metric"),
+        ("+comparisons.realism.metrics.typo=[gaussian_mmd]", "Unknown extractor"),
     ],
 )
 def test_invalid_experiment(override: str, message: str) -> None:
@@ -178,48 +182,37 @@ def test_wandb_records_evaluation_images() -> None:
         run.finish.assert_called_once_with(exit_code=0)
 
 
-def test_random_uvcgan_matches_plb_in_both_directions() -> None:
-    from external.PLB.common.abstract_model import init_weights
-    from external.PLB.uvcgan.models.generator.vitunet import ViTUNetGenerator
-    from src.evaluation.pipeline import build_translators
-    from src.integrations.plb.uvcgan import RandomUVCGAN
-    from src.schema.translators import RandomUVCGANConfig
-
-    config = evaluate_config("experiment=uvcgan_random", "batch_size=2", "device=cpu")
-    spec = config.translators["uvcgan_random"]
-    assert isinstance(spec, RandomUVCGANConfig)
-    inputs = torch.linspace(0, 1, 3 * 96 * 96).reshape(3, 1, 96, 96)
-
-    state = torch.get_rng_state()
-    translator = build_translators(config)["uvcgan_random"]
-    assert isinstance(translator.model, RandomUVCGAN)
-    forward = translator.translate(inputs, direction="forward", seed=1)
-    reverse = translator.translate(inputs, direction="reverse", seed=2)
-    assert torch.equal(torch.get_rng_state(), state)
-    assert not torch.equal(forward, reverse)
-
-    # Recreate PLB's two independently initialized networks in the same order.
-    options = asdict(spec.generator)
-    options.pop("_target_")
-    options.pop("_partial_")
-    with torch.random.fork_rng(devices=[]), torch.no_grad():
-        torch.random.default_generator.manual_seed(spec.seed)
-        for actual in (forward, reverse):
-            reference = ViTUNetGenerator(**options).eval()
-            init_weights(reference, {"name": "normal", "init_gain": spec.init_gain})
-            expected = torch.cat([reference(batch) for batch in inputs.split(2)])
-            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-            assert not actual.requires_grad
-
-    with pytest.raises(ValueError, match="UVCGAN expects"):
-        translator.translate(inputs[:, :, :-1], direction="forward", seed=1)
+@pytest.mark.parametrize(
+    ("preset", "backgrounds", "translates"),
+    [
+        ("calibration", False, False),
+        ("backgrounds", True, False),
+        ("checkpoint", False, True),
+    ],
+)
+def test_standalone_inputs(preset: str, backgrounds: bool, translates: bool) -> None:
+    overrides = ["checkpoint.run_id=run-1"] if preset == "checkpoint" else []
+    config = evaluate_config(f"preset={preset}", *overrides)
+    assert f"evaluation:{preset}" in config.tags
+    assert ("backgrounds" in config.evaluation.image_sets.sampled) is backgrounds
+    assert config.evaluation.image_sets.uses_translation is translates
+    if backgrounds:
+        assert "synthetic_background" in config.evaluation.image_sets.derived
+        assert "synthetic" in config.evaluation.image_sets.sampled
 
 
-def test_translator_can_also_be_loaded_under_an_alias() -> None:
+@pytest.mark.parametrize("overrides", [[], ["checkpoint.path=a.ckpt", "checkpoint.run_id=b"]])
+def test_checkpoint_preset_requires_one_source(overrides: list[str]) -> None:
+    with pytest.raises(ValueError, match="checkpoint.path or checkpoint.run_id"):
+        evaluate_config("preset=checkpoint", *overrides)
+
+
+def test_common_sample_budget_allows_individual_overrides() -> None:
     config = evaluate_config(
-        "experiment=uvcgan_random",
-        "+translators@translators.second=uvcgan_random",
-        "translators.second.seed=17",
+        "preset=backgrounds",
+        "evaluation.num_samples=8",
+        "evaluation.image_sets.sampled.synthetic.num_samples=16",
     )
-    assert set(config.translators) == {"uvcgan_random", "second"}
-    assert config.translators["uvcgan_random"] != config.translators["second"]
+    sampled = config.evaluation.image_sets.sampled
+    assert sampled["real"].num_samples == sampled["real_reference"].num_samples == 8
+    assert sampled["synthetic"].num_samples == sampled["backgrounds"].num_samples == 16

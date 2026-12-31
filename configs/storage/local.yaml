@@ -4,5 +4,7 @@ defaults:
 
 manifests: data/manifests
 generated: data/generated
+spire_cache: data/cache/spire
 image_cache: data/cache/images
 embedding_cache: data/cache/embeddings
+checkpoints: checkpoints

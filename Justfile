@@ -28,9 +28,14 @@ install-hooks:
 download *args:
     uv run python -m src.scripts.download_plb "$@"
 
+generate_spire *args:
+    uv run python -m src.scripts.generate_spire "$@"
+
+# Prepare a frozen split for train and evaluate. All three accept manifest_name=...
 prepare *args:
     uv run python -m src.scripts.prepare "$@"
 
+# Evaluate a preset, e.g. just evaluate preset=checkpoint checkpoint.run_id=RUN_ID
 evaluate *args:
     uv run python -m src.scripts.evaluate "$@"
 
@@ -39,3 +44,7 @@ test-plb:
 
 test-plb-real:
     PLB_PARITY=real uv run python -m pytest -s tests/data/test_plb_parity.py tests/test_mmd_parity.py tests/test_plb_extractors.py -m integration
+
+# Train a task, e.g. just train task=uvcgan tracker=mlflow
+train *args:
+    uv run python -m src.scripts.train "$@"

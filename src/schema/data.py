@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
+from typing import Literal
 
 from omegaconf import MISSING
 
@@ -11,12 +12,11 @@ from omegaconf import MISSING
 class DatasetConfig:
     name: str = MISSING
     root: Path = MISSING
-    synthetic: list[Path] = MISSING
+    synthetic_root: Path = MISSING
     experimental_images: Path = MISSING
     experimental_metadata: Path = MISSING
     background_images: Path = MISSING
     background_metadata: Path = MISSING
-    download_manifest: Path | None = None
 
 
 @dataclass
@@ -35,8 +35,10 @@ class PreprocessingConfig:
 
 @dataclass
 class StorageConfig:
+    checkpoints: Path = MISSING
     manifests: Path = MISSING
     generated: Path = MISSING
+    spire_cache: Path = MISSING
     image_cache: Path = MISSING
     embedding_cache: Path = MISSING
 
@@ -53,18 +55,42 @@ class SplitRatios:
             raise ValueError("Expected three positive split ratios summing to one")
 
 
+type Split = Literal["train", "validation", "test"]
+
+
+@dataclass
+class SyntheticSplits:
+    train: str = MISSING
+    validation: str = MISSING
+    test: str = MISSING
+
+    def __post_init__(self) -> None:
+        names = (self.train, self.validation, self.test)
+        for name in names:
+            if not name or Path(name).name != name or name == "..":
+                raise ValueError("Expected a single SPIRE directory name per split")
+
+        if len(set(names)) != len(names):
+            raise ValueError("SPIRE splits must use distinct sources")
+
+
 @dataclass
 class ManifestConfig:
-    name: str = MISSING
     experimental: SplitRatios = MISSING
     backgrounds: SplitRatios = MISSING
-    synthetic: dict[str, str] = MISSING
+    synthetic: SyntheticSplits = MISSING
+
+
+@dataclass
+class SpireConfig:
+    build_dir: Path = MISSING
+    name: str = MISSING
+    seed: int = MISSING
+    samples: int = MISSING
+    workers: int = MISSING
 
     def __post_init__(self) -> None:
         if not self.name or Path(self.name).name != self.name or self.name == "..":
-            raise ValueError("Expected a single manifest directory name")
-
-        if set(self.synthetic) not in ({"train", "validation"}, {"train", "validation", "test"}):
-            raise ValueError("Expected SPIRE train, validation and optional test sources")
-        if len(set(self.synthetic.values())) != len(self.synthetic):
-            raise ValueError("SPIRE splits must use distinct sources")
+            raise ValueError("Expected a single SPIRE directory name")
+        if min(self.samples, self.workers) < 1:
+            raise ValueError("Expected positive SPIRE sample and worker counts")

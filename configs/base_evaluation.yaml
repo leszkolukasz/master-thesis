@@ -1,0 +1,27 @@
+defaults:
+  - /extractors/dinov2
+  - /extractors/cem
+  - /metrics/gaussian_mmd
+  - /metrics/polynomial_mmd
+  - _self_
+
+evaluation:
+  device: auto
+  batch_size: 32
+  num_samples: 192
+
+  image_sets:
+    sampled:
+      real_reference:
+        dataset: experimental
+        num_samples: ${evaluation.num_samples}
+      real:
+        dataset: experimental
+        num_samples: ${evaluation.num_samples}
+      synthetic:
+        dataset: synthetic
+        num_samples: ${evaluation.num_samples}
+      backgrounds:
+        dataset: backgrounds
+        num_samples: ${evaluation.image_sets.sampled.synthetic.num_samples}
+        replacement: true

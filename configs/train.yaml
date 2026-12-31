@@ -1,0 +1,50 @@
+defaults:
+  - /train_template@_here_
+  - base
+  - tracker: mlflow
+  - base_evaluation
+  - _self_
+  - task: uvcgan
+
+tags:
+  - dataset:${hydra:runtime.choices.dataset}
+  - task:${hydra:runtime.choices.task}
+  - model:${hydra:runtime.choices.model}
+  - tracker:${hydra:runtime.choices.tracker}
+
+initialization: {}
+
+train:
+  accelerator: auto
+  max_epochs: 10
+  batch_size: 8
+  num_workers: 0
+  batches_per_epoch: 100
+  validation_batches: 8
+  monitor: validation/cycle
+  resume_from: null
+
+evaluation:
+  image_sets:
+    derived:
+      generated:
+        source: synthetic
+        transforms:
+          - type: translate
+            direction: forward
+
+validation:
+  realism:
+    type: two_sample
+    reference: real_reference
+    candidates: [generated]
+    metrics:
+      dino: [gaussian_mmd]
+
+test:
+  realism:
+    type: two_sample
+    reference: real_reference
+    candidates: [real, synthetic, generated]
+    metrics:
+      dino: [gaussian_mmd, polynomial_mmd]

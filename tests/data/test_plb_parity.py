@@ -50,10 +50,6 @@ if MODE in {"fixture", "real"}:
 
 def write_fixture(root: Path) -> PrepareConfig:
     config = prepare_config(f"dataset.root={root}", "preprocessing.image_size=8")
-    config.dataset.synthetic = [Path("synthetic/tiny")]
-    directory = root / config.dataset.synthetic[0]
-    directory.mkdir(parents=True)
-
     n_files = 2
     n_images_per_file = 3
     image_size_px = 14
@@ -65,18 +61,21 @@ def write_fixture(root: Path) -> PrepareConfig:
         nm_per_pixel=2,
         params_list=columns,
     )
-    (directory / "metadata.json").write_text(json.dumps(metadata))
+    for source in config.synthetic_directories.values():
+        directory = root / source
+        directory.mkdir(parents=True)
+        (directory / "metadata.json").write_text(json.dumps(metadata))
 
-    rng = np.random.default_rng(42)
-    for shard in range(n_files):
-        images = rng.integers(
-            256, size=(n_images_per_file, image_size_px, image_size_px), dtype=np.uint8
-        )
-        np.save(directory / f"images_{shard}.npy", images)
-        np.save(
-            directory / f"params_{shard}.npy",
-            rng.random((n_images_per_file, len(columns)), dtype=np.float32),
-        )
+        rng = np.random.default_rng(42)
+        for shard in range(n_files):
+            images = rng.integers(
+                256, size=(n_images_per_file, image_size_px, image_size_px), dtype=np.uint8
+            )
+            np.save(directory / f"images_{shard}.npy", images)
+            np.save(
+                directory / f"params_{shard}.npy",
+                rng.random((n_images_per_file, len(columns)), dtype=np.float32),
+            )
 
     # Include the exact size boundary, undersized crops on both axes, and
     # a constant at another scale where interpolation cannot change intensity.
@@ -136,7 +135,7 @@ def test_spire_images_and_parameters(config: PrepareConfig, training: bool) -> N
         [RandomRotatedShiftedCrop(target_px=size_px, interpolation="cubic")] if training else None
     )
 
-    for source in config.dataset.synthetic:
+    for source in config.synthetic_directories.values():
         directory = config.dataset.root / source
         actual = SyntheticDataset(directory=directory, transform=transform)
         reference = PLBSyntheticDataset(directory, transforms=plb_transforms, return_tensors=True)

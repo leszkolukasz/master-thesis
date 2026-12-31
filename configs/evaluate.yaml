@@ -1,18 +1,36 @@
 defaults:
   - /evaluate_template@_here_
   - base
-  - dataset: plb_dev
-  - storage: local
   - tracker: mlflow
-  - experiment: calibration
+  - base_evaluation
   - _self_
+  - preset: calibration
 
 tags:
   - dataset:${hydra:runtime.choices.dataset}
-  - experiment:${hydra:runtime.choices.experiment}
+  - evaluation:${hydra:runtime.choices.preset}
   - tracker:${hydra:runtime.choices.tracker}
 
-manifest_name: ${dataset.name}_v3
-device: auto
-batch_size: 32
+split: validation
 preview_images_per_set: 4
+
+comparisons:
+  realism:
+    type: two_sample
+    reference: real_reference
+    metrics:
+      dino: [gaussian_mmd, polynomial_mmd]
+
+evaluation:
+  image_sets:
+    derived:
+      synthetic_microscopic:
+        source: synthetic
+        transforms:
+          - type: microscopic_noise
+            strength: 0.5
+      synthetic_background:
+        source: synthetic
+        transforms:
+          - type: multiply
+            other: backgrounds

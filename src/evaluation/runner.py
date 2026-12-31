@@ -1,30 +1,17 @@
 """Batched inference shared by deterministic and stochastic image translators."""
 
-from abc import ABC, abstractmethod
+from pathlib import Path
 
 import torch
 from jaxtyping import Float32
-from torch import Tensor, nn
+from torch import Tensor
 
+from src.nn.translation import TranslationModel
 from src.schema.translators import Direction
 from src.utils.typecheck import runtime_check
 
 
-class TranslationModel(nn.Module, ABC):
-    """Implement one translation batch, including any method-specific sampling steps."""
-
-    directions: frozenset[Direction]
-
-    @abstractmethod
-    @runtime_check
-    def translate_batch(
-        self, images: Float32[Tensor, "n 1 h w"], *, direction: Direction, rng: torch.Generator
-    ) -> Float32[Tensor, "n 1 h w"]:
-        """Preserve shape, order and [0, 1] range. Use the supplied device RNG for all draws."""
-        ...
-
-
-class Translator:
+class TranslationRunner:
     """Run an evaluation model in batches and return normalized CPU images in input order."""
 
     def __init__(self, *, model: TranslationModel, batch_size: int, device: str) -> None:
@@ -34,6 +21,15 @@ class Translator:
         self.model = model.to(device).eval()
         self.batch_size = batch_size
         self.device = torch.device(device)
+
+    @classmethod
+    def from_checkpoint(cls, path: Path, *, batch_size: int, device: str) -> "TranslationRunner":
+        """Load the inference model without constructing the training task."""
+        from src.training.checkpoints import load_translation_model
+
+        model = load_translation_model(path)
+
+        return cls(model=model, batch_size=batch_size, device=device)
 
     @property
     def directions(self) -> frozenset[Direction]:

@@ -1,0 +1,25 @@
+# @package _global_
+
+comparisons:
+  realism:
+    candidates:
+      - real
+      - synthetic
+      - synthetic_background
+      - synthetic_noisy
+      - synthetic_microscopic
+      - synthetic_background_microscopic
+
+evaluation:
+  image_sets:
+    derived:
+      synthetic_background_microscopic:
+        source: synthetic_background
+        transforms:
+          - type: microscopic_noise
+            strength: 0.5
+      synthetic_noisy:
+        source: synthetic
+        transforms:
+          - type: gaussian_noise
+            sigma: 0.05
