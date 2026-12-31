@@ -22,10 +22,11 @@ from src.data.datasets.experimental import (
 from src.data.datasets.synthetic import SyntheticDataset
 from src.data.manifests import Manifest, load_background_splits, load_experimental_splits
 from src.data.types import CrystalParameters
-from src.evaluation.transforms import Translator, apply_transform, validate_transforms
+from src.evaluation.transforms import apply_transform, validate_transforms
+from src.evaluation.translation import Translator
 from src.integrations.plb.transforms import evaluation_transform
 from src.schema import BaseConfig
-from src.schema.evaluation import DerivedImageSetConfig, ImageSetsConfig
+from src.schema.image_sets import DerivedImageSetConfig, ImageSetsConfig
 from src.utils.progress import track
 
 

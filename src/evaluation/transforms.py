@@ -1,15 +1,15 @@
 """Validate and apply ordered perturbations and translations to evaluation images."""
 
 from collections.abc import Mapping
-from typing import Protocol, assert_never, runtime_checkable
+from typing import Protocol, assert_never
 
 from jaxtyping import Float32
 from torch import Tensor
 
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
-from src.schema.evaluation import (
+from src.evaluation.translation import Translator
+from src.schema.image_sets import (
     DerivedImageSetConfig,
-    Direction,
     MultiplyConfig,
     PerturbationConfig,
     Transform,
@@ -17,17 +17,6 @@ from src.schema.evaluation import (
 )
 from src.utils.hydra import typed_instantiate
 from src.utils.typecheck import runtime_check
-
-
-@runtime_checkable
-class Translator(Protocol):
-    """Translate normalized CPU images in order. Adapters manage batching and device placement."""
-
-    directions: frozenset[Direction]
-
-    def translate(
-        self, images: Float32[Tensor, "n 1 h w"], *, direction: Direction, seed: int
-    ) -> Float32[Tensor, "n 1 h w"]: ...
 
 
 class Perturbation(Protocol):

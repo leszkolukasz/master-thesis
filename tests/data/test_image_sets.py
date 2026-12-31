@@ -13,9 +13,11 @@ from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from external.PLB.regression.src.plbregression import noise
 from src.data.datasets.experimental import ExperimentalMetadata
 from src.evaluation.image_sets import derivation_order, derive_image_set, sample_tem_records
+from src.evaluation.translation import TranslationModel, Translator
 from src.integrations.plb.perturbations import gaussian_blur, gaussian_noise, microscopic_noise
 from src.schema import register_configs
-from src.schema.evaluation import DerivedImageSetConfig, Direction, ImageSetsConfig
+from src.schema.image_sets import DerivedImageSetConfig, ImageSetsConfig
+from src.schema.translators import Direction
 from src.utils.typecheck import runtime_check
 
 
@@ -161,12 +163,16 @@ def test_reject_mixed_perturbation_parameters() -> None:
         ).steps
 
 
-class Inverter:
+class Inverter(TranslationModel):
     directions: frozenset[Direction] = frozenset({"forward"})
 
     @runtime_check
-    def translate(
-        self, images: Float32[torch.Tensor, "n 1 h w"], *, direction: Direction, seed: int
+    def translate_batch(
+        self,
+        images: Float32[torch.Tensor, "n 1 h w"],
+        *,
+        direction: Direction,
+        rng: torch.Generator,
     ) -> Float32[torch.Tensor, "n 1 h w"]:
         assert direction == "forward"
         return 1 - images
@@ -188,7 +194,7 @@ def test_translation_pipeline(calibration: ImageSetsConfig) -> None:
     spec = OmegaConf.to_object(OmegaConf.merge(OmegaConf.structured(DerivedImageSetConfig), config))
     assert isinstance(spec, DerivedImageSetConfig)
     calibration.derived["generated"] = spec
-    models = {"inverter": Inverter()}
+    models = {"inverter": Translator(model=Inverter(), batch_size=2, device="cpu")}
     assert "generated" in derivation_order(calibration, translators=models)
 
     images = torch.linspace(0, 1, 128).reshape(2, 1, 8, 8)
@@ -217,7 +223,10 @@ def test_translation_validation(calibration: ImageSetsConfig) -> None:
     with pytest.raises(ValueError, match="Unknown translator"):
         derivation_order(calibration)
     with pytest.raises(ValueError, match="does not support reverse"):
-        derivation_order(calibration, translators={"inverter": Inverter()})
+        derivation_order(
+            calibration,
+            translators={"inverter": Translator(model=Inverter(), batch_size=2, device="cpu")},
+        )
 
 
 def test_multiply_matches_plb_and_tracks_dependencies(calibration: ImageSetsConfig) -> None:
@@ -263,3 +272,46 @@ def test_multiply_matches_plb_and_tracks_dependencies(calibration: ImageSetsConf
     spec.transforms[0]["other"] = "missing"
     with pytest.raises(ValueError, match="Unknown multiplier"):
         derivation_order(calibration)
+
+
+class StochasticTranslator(TranslationModel):
+    directions: frozenset[Direction] = frozenset({"forward"})
+
+    @runtime_check
+    def translate_batch(
+        self,
+        images: Float32[torch.Tensor, "n 1 h w"],
+        *,
+        direction: Direction,
+        rng: torch.Generator,
+    ) -> Float32[torch.Tensor, "n 1 h w"]:
+        assert not self.training and torch.is_inference_mode_enabled()
+        noise = torch.rand(images.shape, generator=rng, device=images.device)
+        return (images + noise) / 2
+
+
+def test_stochastic_draws_share_one_reproducible_stream() -> None:
+    model = Translator(model=StochasticTranslator(), batch_size=2, device="cpu")
+    spec = DerivedImageSetConfig(
+        source="synthetic",
+        transforms=[
+            dict(
+                type="translate", translator="sampler", direction="forward", num_samples_per_input=3
+            )
+        ],
+    )
+    ids = ("a", "b")
+    parent = ImageSet(images=torch.zeros(2, 1, 4, 4), sample_ids=ids, source_ids=ids, group_ids=ids)
+
+    def draw(seed: int) -> ImageSet:
+        return derive_image_set(
+            parent, name="translated", spec=spec, seed=seed, translators={"sampler": model}
+        )
+
+    state = torch.get_rng_state()
+    result = draw(42)
+    assert result.source_ids == ("a", "a", "a", "b", "b", "b")
+    assert len(torch.unique(result.images, dim=0)) == 6
+    assert torch.equal(result.images, draw(42).images)
+    assert not torch.equal(result.images, draw(43).images)
+    assert torch.equal(state, torch.get_rng_state())

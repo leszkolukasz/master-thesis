@@ -13,7 +13,7 @@ from torchvision.utils import make_grid
 
 from external.PLB.evaluation.src.plbevaluation.evaluator import EvaluationResult
 from src.evaluation.image_sets import build_image_sets
-from src.evaluation.pipeline import build_evaluator, build_feature_cache
+from src.evaluation.pipeline import build_evaluator, build_feature_cache, build_translators
 from src.evaluation.reporting import log_results
 from src.schema import EvaluateConfig, register_configs
 from src.tracking.protocol import ExperimentTracker, RunStatus
@@ -75,6 +75,7 @@ def run_evaluation(
             manifest_directory=manifest_directory,
             split=config.split,
             image_sets=config.image_sets,
+            translators=build_translators(config),
         )
         metadata = (manifest_directory / "metadata.json").read_bytes()
         tracker.log_hyperparams({"manifest/sha256": hashlib.sha256(metadata).hexdigest()})

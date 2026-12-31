@@ -1,0 +1,24 @@
+# @package translators.uvcgan_random
+defaults:
+  - /schema/translators/uvcgan_random@_here_
+  - _self_
+
+# Smoke test only. Both generators use PLB's random initialization without pretraining.
+seed: ${seed}
+init_gain: 0.02
+generator:
+  image_shape: [1, "${preprocessing.image_size}", "${preprocessing.image_size}"]
+  features: 96
+  n_heads: 4
+  n_blocks: 4
+  ffn_features: 384
+  embed_features: 96
+  activ: gelu
+  norm: layer
+  unet_features_list: [12, 24, 48, 96]
+  unet_activ: leakyrelu
+  unet_norm: instance
+  unet_downsample: conv
+  unet_upsample: upsample-conv
+  rezero: true
+  activ_output: sigmoid

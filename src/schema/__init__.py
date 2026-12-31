@@ -1,6 +1,6 @@
 """Structured Hydra schemas shared by the experiment scripts."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from hydra.core.config_store import ConfigStore
@@ -12,18 +12,19 @@ from src.schema.evaluation import (
     DinoConfig,
     ExtractorConfig,
     GaussianKernelConfig,
-    ImageSetsConfig,
     MetricConfig,
     MMDConfig,
     PolynomialKernelConfig,
     TwoSampleEvaluationConfig,
 )
+from src.schema.image_sets import ImageSetsConfig
 from src.schema.tracker import (
     MLFlowTrackerConfig,
     NullTrackerConfig,
     TrackerConfig,
     WandbTrackerConfig,
 )
+from src.schema.translators import RandomUVCGANConfig, TranslatorConfig
 
 
 @dataclass
@@ -54,6 +55,7 @@ class EvaluateConfig(BaseConfig):
     extractors: dict[str, ExtractorConfig] = MISSING
     metrics: dict[str, MetricConfig] = MISSING
     evaluations: dict[str, TwoSampleEvaluationConfig] = MISSING
+    translators: dict[str, TranslatorConfig] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.batch_size < 1:
@@ -82,6 +84,9 @@ def register_configs() -> None:
     store.store(group="schema/tracker", name="wandb", node=WandbTrackerConfig, replace=True)
     store.store(group="schema/tracker", name="none", node=NullTrackerConfig, replace=True)
     store.store(name="evaluate_template", node=EvaluateConfig, replace=True)
+    store.store(
+        group="schema/translators", name="uvcgan_random", node=RandomUVCGANConfig, replace=True
+    )
     store.store(group="schema/extractor", name="dinov2", node=DinoConfig, replace=True)
     store.store(group="schema/extractor", name="cem", node=CEMConfig, replace=True)
     store.store(group="schema/metric", name="mmd", node=MMDConfig, replace=True)

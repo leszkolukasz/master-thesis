@@ -1,0 +1,29 @@
+# @package _global_
+defaults:
+  - backgrounds
+  - /translators: [uvcgan_random]
+  - _self_
+
+image_sets:
+  derived:
+    generated_random:
+      source: synthetic
+      transforms:
+        - type: translate
+          translator: uvcgan_random
+          direction: forward
+    generated_random_background:
+      source: synthetic_background
+      transforms:
+        - type: translate
+          translator: uvcgan_random
+          direction: forward
+
+evaluations:
+  realism:
+    candidates:
+      - real
+      - synthetic
+      - synthetic_background
+      - generated_random
+      - generated_random_background

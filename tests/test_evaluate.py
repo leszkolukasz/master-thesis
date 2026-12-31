@@ -176,3 +176,50 @@ def test_wandb_records_evaluation_images() -> None:
         run.log.assert_called_once()
         assert "preview" in run.log.call_args.args[0]
         run.finish.assert_called_once_with(exit_code=0)
+
+
+def test_random_uvcgan_matches_plb_in_both_directions() -> None:
+    from external.PLB.common.abstract_model import init_weights
+    from external.PLB.uvcgan.models.generator.vitunet import ViTUNetGenerator
+    from src.evaluation.pipeline import build_translators
+    from src.integrations.plb.uvcgan import RandomUVCGAN
+    from src.schema.translators import RandomUVCGANConfig
+
+    config = evaluate_config("experiment=uvcgan_random", "batch_size=2", "device=cpu")
+    spec = config.translators["uvcgan_random"]
+    assert isinstance(spec, RandomUVCGANConfig)
+    inputs = torch.linspace(0, 1, 3 * 96 * 96).reshape(3, 1, 96, 96)
+
+    state = torch.get_rng_state()
+    translator = build_translators(config)["uvcgan_random"]
+    assert isinstance(translator.model, RandomUVCGAN)
+    forward = translator.translate(inputs, direction="forward", seed=1)
+    reverse = translator.translate(inputs, direction="reverse", seed=2)
+    assert torch.equal(torch.get_rng_state(), state)
+    assert not torch.equal(forward, reverse)
+
+    # Recreate PLB's two independently initialized networks in the same order.
+    options = asdict(spec.generator)
+    options.pop("_target_")
+    options.pop("_partial_")
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.random.default_generator.manual_seed(spec.seed)
+        for actual in (forward, reverse):
+            reference = ViTUNetGenerator(**options).eval()
+            init_weights(reference, {"name": "normal", "init_gain": spec.init_gain})
+            expected = torch.cat([reference(batch) for batch in inputs.split(2)])
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+            assert not actual.requires_grad
+
+    with pytest.raises(ValueError, match="UVCGAN expects"):
+        translator.translate(inputs[:, :, :-1], direction="forward", seed=1)
+
+
+def test_translator_can_also_be_loaded_under_an_alias() -> None:
+    config = evaluate_config(
+        "experiment=uvcgan_random",
+        "+translators@translators.second=uvcgan_random",
+        "translators.second.seed=17",
+    )
+    assert set(config.translators) == {"uvcgan_random", "second"}
+    assert config.translators["uvcgan_random"] != config.translators["second"]
