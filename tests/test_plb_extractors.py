@@ -11,6 +11,9 @@ import torch
 from torch import nn
 from torchvision.models import resnet50
 
+from external.PLB.evaluation.src.plbevaluation.extractors import FeatureCache
+from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
+
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
@@ -31,6 +34,16 @@ def images() -> Iterator[torch.Tensor]:
         torch.set_num_threads(threads)
 
 
+def check_cached_embeddings(images: torch.Tensor, encoder: nn.Module) -> None:
+    ids = tuple(str(i) for i in range(len(images)))
+    samples = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=ids)
+    cache = FeatureCache(
+        fixed_sets={"real": samples}, extractors={"encoder": encoder}, batch_size=1, device="cpu"
+    )
+    with cache.evaluation() as features:
+        torch.testing.assert_close(features.get("real", "encoder"), encoder(images))
+
+
 def test_dinov2(images: torch.Tensor) -> None:
     from src.integrations.plb.extractors import dinov2
 
@@ -46,7 +59,10 @@ def test_dinov2(images: torch.Tensor) -> None:
         )
 
     with patch.object(timm, "create_model", side_effect=offline_model):
-        actual = dinov2()(images)
+        encoder = dinov2()
+
+    check_cached_embeddings(images, encoder)
+    actual = encoder(images)
 
     assert actual.shape == (2, 384)
     torch.testing.assert_close(actual.norm(dim=1), torch.ones(len(images)))
@@ -68,6 +84,8 @@ def test_cem_resnet50(images: torch.Tensor, tmp_path: Path) -> None:
         checkpoint,
     )
 
-    actual = cem_resnet50(checkpoint_path=checkpoint)(images)
+    encoder = cem_resnet50(checkpoint_path=checkpoint)
+    check_cached_embeddings(images, encoder)
+    actual = encoder(images)
     assert actual.shape == (2, 2048)
     torch.testing.assert_close(actual.norm(dim=1), torch.ones(len(images)))

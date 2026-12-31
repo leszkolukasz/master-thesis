@@ -1,0 +1,150 @@
+import random
+from graphlib import CycleError
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
+
+from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
+from external.PLB.regression.src.plbregression import noise
+from src.data.datasets.experimental import ExperimentalMetadata
+from src.evaluation.image_sets import derivation_order, derive_image_set, sample_tem_records
+from src.integrations.plb.perturbations import gaussian_blur, gaussian_noise, microscopic_noise
+from src.schema import register_configs
+from src.schema.evaluation import DerivedImageSetConfig, ImageSetsConfig, PerturbationConfig
+
+
+@pytest.fixture
+def calibration() -> ImageSetsConfig:
+    register_configs()
+    directory = Path(__file__).resolve().parents[2] / "configs"
+    with initialize_config_dir(config_dir=str(directory)):
+        cfg = compose(config_name="image_sets/calibration")
+        settings = OmegaConf.to_object(cfg.image_sets)
+    assert isinstance(settings, ImageSetsConfig)
+    return settings
+
+
+def test_tem_group_sampling() -> None:
+    records = [
+        ExperimentalMetadata(
+            filename=f"{i}.jpg", raw_png=f"{i // 3}.png", width=4, height=4, resolution_px_nm=1.0
+        )
+        for i in range(18)
+    ]
+    state = random.getstate()
+    selected = sample_tem_records(records, sample_counts={"real": 7, "reference": 6}, seed=12)
+    assert selected == sample_tem_records(
+        records[::-1], sample_counts={"reference": 6, "real": 7}, seed=12
+    )
+    assert random.getstate() == state
+    assert len(selected["real"]) == 7 and len(selected["reference"]) == 6
+    assert {r.raw_png for r in selected["real"]}.isdisjoint(
+        r.raw_png for r in selected["reference"]
+    )
+
+    with pytest.raises(ValueError, match="Insufficient"):
+        sample_tem_records(records[:3], sample_counts={"real": 1, "reference": 1}, seed=12)
+
+
+def test_validate_dependencies(calibration: ImageSetsConfig) -> None:
+    calibration.derived["real_blurred"].source = "real_noisy"
+    order = derivation_order(calibration)
+    assert set(order) == set(calibration.derived)
+    assert order.index("real_noisy") < order.index("real_blurred")
+
+    calibration.derived["real_noisy"].source = "real_blurred"
+    with pytest.raises(CycleError):
+        derivation_order(calibration)
+
+    calibration.derived["real_noisy"].source = "typo"
+    with pytest.raises(ValueError, match="typo"):
+        derivation_order(calibration)
+
+    calibration.derived["real"] = calibration.derived["real_noisy"]
+    with pytest.raises(ValueError, match="Duplicate"):
+        derivation_order(calibration)
+
+
+def test_noise_sweep_and_provenance(calibration: ImageSetsConfig) -> None:
+    images = torch.full((2, 1, 16, 16), 0.5)
+    ids = ("a", "b")
+    parent = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=("m", "m"))
+    spec = calibration.derived["real_noisy"]
+    state = torch.random.get_rng_state()
+    noisy = derive_image_set(parent, name="noisy", spec=spec, seed=7)
+    weaker = derive_image_set(
+        parent,
+        name="weaker",
+        seed=7,
+        spec=DerivedImageSetConfig(
+            source=spec.source,
+            transforms=[PerturbationConfig(type="gaussian_noise", sigma=0.025)],
+        ),
+    )
+    torch.testing.assert_close(noisy.images - images, 2 * (weaker.images - images))
+    assert torch.equal(state, torch.random.get_rng_state())
+    assert (images == 0.5).all()
+
+    blurred = derive_image_set(noisy, name="blur", spec=calibration.derived["real_blurred"], seed=7)
+    assert blurred.images.std() < noisy.images.std()
+    assert blurred.source_ids == parent.source_ids and blurred.group_ids == parent.group_ids
+    assert blurred.sample_ids != noisy.sample_ids
+
+
+@pytest.mark.parametrize("sigma", [-1.0, float("nan"), float("inf")])
+def test_bad_noise_level(sigma: float) -> None:
+    with pytest.raises(ValueError, match="sigma"):
+        PerturbationConfig(type="gaussian_noise", sigma=sigma)
+
+
+def test_perturbations_match_plb() -> None:
+    pixels = np.arange(256, dtype=np.uint8).reshape(2, 8, 16)
+    images = torch.from_numpy(pixels).unsqueeze(1).float() / 255
+
+    blurred = noise.gaussian_blur(pixels, kernel_size=1.5)
+    torch.testing.assert_close(
+        gaussian_blur(images, sigma_px=1.5), torch.from_numpy(blurred).unsqueeze(1).float() / 255
+    )
+
+    noisy = noise.gaussian_noise(pixels, magnitude=50.0, rng=np.random.default_rng(42))
+    torch.testing.assert_close(
+        gaussian_noise(images, sigma=50 / (6 * 255), seed=42),
+        torch.from_numpy(noisy).unsqueeze(1).float().clamp(0, 255) / 255,
+    )
+
+    simulated = noise.add_microscopic_noise(pixels, strength=0.5, rng=np.random.default_rng(42))
+    assert torch.equal(
+        microscopic_noise(images, strength=0.5, seed=42),
+        torch.from_numpy(simulated).unsqueeze(1).float() / 255,
+    )
+
+
+def test_microscopic_noise_is_reproducible(calibration: ImageSetsConfig) -> None:
+    images = torch.full((1, 1, 16, 16), 0.5)
+    ids = ("projection",)
+    parent = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=ids)
+    spec = calibration.derived["synthetic_microscopic"]
+
+    first = derive_image_set(parent, name="first", spec=spec, seed=7)
+    repeat = derive_image_set(parent, name="repeat", spec=spec, seed=7)
+    another = derive_image_set(parent, name="another", spec=spec, seed=8)
+
+    assert torch.equal(first.images, repeat.images)
+    assert not torch.equal(first.images, another.images)
+    assert torch.equal(microscopic_noise(images, strength=0.0, seed=7), images)
+    assert (images == 0.5).all()
+
+
+@pytest.mark.parametrize("strength", [-0.1, 1.1, float("nan")])
+def test_bad_microscopic_strength(strength: float) -> None:
+    with pytest.raises(ValueError, match="strength"):
+        PerturbationConfig(type="microscopic_noise", strength=strength)
+
+
+def test_reject_mixed_perturbation_parameters() -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        PerturbationConfig(type="gaussian_noise", sigma=0.1, strength=0.5)

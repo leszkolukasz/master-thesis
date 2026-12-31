@@ -6,6 +6,7 @@ from hydra.core.config_store import ConfigStore
 from omegaconf import MISSING
 
 from src.schema.data import DatasetConfig, ManifestConfig, PreprocessingConfig, StorageConfig
+from src.schema.evaluation import ImageSetsConfig
 
 
 @dataclass
@@ -25,6 +26,7 @@ class PrepareConfig(BaseConfig):
 
 def register_configs() -> None:
     store = ConfigStore.instance()
+    store.store(group="schema/image_sets", name="sets", node=ImageSetsConfig, replace=True)
     store.store(name="prepare_template", node=PrepareConfig, replace=True)
     store.store(group="schema/storage", name="paths", node=StorageConfig, replace=True)
     store.store(group="schema/dataset", name="plb", node=DatasetConfig, replace=True)

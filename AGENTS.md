@@ -31,6 +31,11 @@ For additional context on GRANA project, SPIRE and model architectures you can:
 
 ## Reusing PLB code
 
+- In thesis code and tests, import PLB modules through `external.PLB.*` consistently, including
+  installed workspace packages. For example, use
+  `from external.PLB.evaluation.src.plbevaluation.perturbations import gaussian_blur, gaussian_noise`.
+  Avoid mixing import paths for the same module. Python can load separate copies of its classes
+  and module-level state. Inside PLB itself, keep package-local imports independent of the thesis.
 - Prefer importing self-contained PLB implementations. If useful logic is embedded in a
   dataset or training loop, you may extract it into a reusable function on the user's PLB
   branch. Check the active branch first and keep shared branches such as `main` untouched.

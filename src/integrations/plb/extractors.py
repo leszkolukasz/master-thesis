@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from pathlib import Path
 
-from plbevaluation.feature_extractors import (
+from external.PLB.evaluation.src.plbevaluation.extractors import (
     CEMResNet50FeatureExtractor,
     DinoFeatureExtractor,
 )
