@@ -2,7 +2,6 @@
 
 from typing import NamedTuple
 
-import numpy as np
 import torch
 from jaxtyping import Float32
 from lightning.pytorch import LightningDataModule
@@ -19,15 +18,7 @@ from src.integrations.plb.transforms import (
 )
 from src.schema import TrainConfig
 from src.schema.data import Split
-
-
-def _seed_numpy(seed: int) -> None:
-    np.random.seed(seed % 2**32)
-
-
-def _seed_worker(worker_id: int) -> None:
-    del worker_id  # DataLoader already derives a distinct torch seed per worker.
-    _seed_numpy(torch.initial_seed())
+from src.utils.seeding import derive_seed
 
 
 class UnpairedBatch(NamedTuple):
@@ -50,10 +41,17 @@ class UnpairedImages(Dataset[UnpairedBatch]):
     ) -> None:
         self.synthetic = synthetic
         self.experimental = experimental
-        rng = torch.Generator().manual_seed(seed)
-        self.synthetic_indices = list(RandomSampler(synthetic, num_samples=n_images, generator=rng))
+        self.seed = seed
+
+        synthetic_rng = torch.Generator().manual_seed(derive_seed(seed, "sampling", "synthetic"))
+        experimental_rng = torch.Generator().manual_seed(
+            derive_seed(seed, "sampling", "experimental")
+        )
+        self.synthetic_indices = list(
+            RandomSampler(synthetic, num_samples=n_images, generator=synthetic_rng)
+        )
         self.experimental_indices = list(
-            RandomSampler(experimental, num_samples=n_images, generator=rng)
+            RandomSampler(experimental, num_samples=n_images, generator=experimental_rng)
         )
 
     def __len__(self) -> int:
@@ -61,8 +59,14 @@ class UnpairedImages(Dataset[UnpairedBatch]):
 
     def __getitem__(self, index: int) -> UnpairedBatch:
         return UnpairedBatch(
-            synthetic=self.synthetic[self.synthetic_indices[index]].image,
-            experimental=self.experimental[self.experimental_indices[index]].image,
+            synthetic=self.synthetic.sample(
+                self.synthetic_indices[index],
+                augmentation_seed=derive_seed(self.seed, "crop", "synthetic", index),
+            ).image,
+            experimental=self.experimental.sample(
+                self.experimental_indices[index],
+                augmentation_seed=derive_seed(self.seed, "crop", "experimental", index),
+            ).image,
         )
 
 
@@ -107,24 +111,16 @@ class UnpairedDataModule(LightningDataModule):
             dataset,
             batch_size=config.train.batch_size,
             num_workers=config.train.num_workers,
-            generator=torch.Generator().manual_seed(seed),
-            worker_init_fn=_seed_worker,
+            generator=torch.Generator().manual_seed(derive_seed(seed, "workers")),
         )
-
-    def _epoch_seed(self, epoch: int) -> int:
-        return self.config.seed + epoch
 
     def train_dataloader(self) -> DataLoader:
         if self.trainer is None:
             raise RuntimeError("Training requires an attached Trainer")
 
-        seed: int = self._epoch_seed(self.trainer.current_epoch)
-        # PLB crop transforms use the global NumPy RNG. With no workers they run in this
-        # process; with workers, _seed_worker derives their seed from the DataLoader seed.
-        # TODO: jakoś lepiej, trzeba ujdenolicić system RNG aby mieć pewność że w pełni go kontrolujemy
-        _seed_numpy(seed)
-
+        seed = derive_seed(self.config.train.seed, "epoch", self.trainer.current_epoch)
         return self._loader(training=True, seed=seed)
 
     def val_dataloader(self) -> DataLoader:
-        return self._loader(training=False, seed=self._epoch_seed(0))
+        seed = derive_seed(self.config.evaluation.seed, "validation", "cycle")
+        return self._loader(training=False, seed=seed)

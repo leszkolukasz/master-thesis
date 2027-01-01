@@ -127,8 +127,13 @@ class ExperimentalDataset(Dataset[ExperimentalSample]):
         return len(self.records)
 
     def __getitem__(self, index: int) -> ExperimentalSample:
+        return self.sample(index)
+
+    def sample(self, index: int, *, augmentation_seed: int | None = None) -> ExperimentalSample:
+        """Read a sample with an optional per-draw seed for training crops."""
         record = self.records[index]
-        tensor = self.transform(_read_source(self.directory, record))
+        source = _read_source(self.directory, record)
+        tensor = self.transform(source._replace(augmentation_seed=augmentation_seed))
         return ExperimentalSample(sample_id=record.filename, raw_png=record.raw_png, image=tensor)
 
 

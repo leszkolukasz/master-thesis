@@ -1,6 +1,5 @@
 """Build evaluation inputs from a frozen PLB manifest."""
 
-import hashlib
 import random
 from collections import defaultdict
 from collections.abc import Mapping
@@ -29,9 +28,10 @@ from src.data.types import CrystalParameters
 from src.evaluation.runner import TranslationRunner
 from src.evaluation.transforms import apply_transform, validate_transforms
 from src.integrations.plb.transforms import evaluation_transform
-from src.schema import BaseConfig
+from src.schema import BaseConfig, ExperimentConfig
 from src.schema.image_sets import DerivedImageSetConfig, ImageSetsConfig
 from src.utils.progress import track
+from src.utils.seeding import derive_seed
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ def derivation_order(
 
 
 def sample_image_sets(
-    config: BaseConfig,
+    config: ExperimentConfig,
     *,
     manifest_directory: Path,
     split: Literal["validation", "test"],
@@ -132,7 +132,11 @@ def sample_image_sets(
         sample_counts=image_sets.counts("experimental"),
     )
     backgrounds = sample_background_sets(
-        config, manifest_directory=manifest_directory, split=split, image_sets=image_sets
+        config,
+        manifest_directory=manifest_directory,
+        split=split,
+        seed=config.evaluation.seed,
+        image_sets=image_sets,
     )
     prepared_sets = synthetic.image_sets | experimental | backgrounds
 
@@ -142,7 +146,7 @@ def sample_image_sets(
 
 
 def sample_synthetic_sets(
-    config: BaseConfig,
+    config: ExperimentConfig,
     *,
     manifest: Manifest,
     split: Literal["validation", "test"],
@@ -158,7 +162,7 @@ def sample_synthetic_sets(
     synthetic = load_synthetic_dataset(
         manifest, root=config.dataset.root, split=split, transform=transform
     )
-    rng = torch.Generator().manual_seed(config.seed)
+    rng = torch.Generator().manual_seed(derive_seed(config.evaluation.seed, split, "synthetic"))
     indices = iter(shuffled_indices(len(synthetic), sum(sample_counts.values()), rng))
     for name, n_projections in sorted(sample_counts.items()):
         projections = [
@@ -178,7 +182,7 @@ def sample_synthetic_sets(
 
 
 def sample_experimental_sets(
-    config: BaseConfig,
+    config: ExperimentConfig,
     *,
     manifest_directory: Path,
     split: Literal["validation", "test"],
@@ -191,7 +195,11 @@ def sample_experimental_sets(
     prepared_sets: dict[str, ImageSet] = {}
     transform = evaluation_transform(config.preprocessing)
     records = load_experimental_splits(manifest_directory, config.dataset)[split]
-    tem_selections = sample_tem_records(records, sample_counts=sample_counts, seed=config.seed)
+    tem_selections = sample_tem_records(
+        records,
+        sample_counts=sample_counts,
+        seed=derive_seed(config.evaluation.seed, split, "experimental"),
+    )
     for name, selection in tem_selections.items():
         experimental = ExperimentalDataset(
             directory=config.dataset.root / config.dataset.experimental_images,
@@ -214,6 +222,7 @@ def sample_experimental_sets(
 def sample_background_sets(
     config: BaseConfig,
     *,
+    seed: int,
     manifest_directory: Path,
     split: Literal["validation", "test"],
     image_sets: ImageSetsConfig,
@@ -229,7 +238,7 @@ def sample_background_sets(
         records=records,
         transform=evaluation_transform(config.preprocessing),
     )
-    rng = random.Random(f"background-draws:{config.seed}:{split}")
+    rng = random.Random(derive_seed(seed, split, "backgrounds"))
     remaining = list(range(len(dataset)))
     rng.shuffle(remaining)
 
@@ -290,8 +299,7 @@ def derive_image_set(
     images = parent.images
     for position, step in enumerate(spec.steps):
         # Hold random draws fixed across strengths for the same source.
-        seed_key = f"{seed}:{spec.source}:{position}".encode()
-        step_seed = int.from_bytes(hashlib.sha256(seed_key).digest()[:8], "big")
+        step_seed = derive_seed(seed, spec.source, position)
 
         images = apply_transform(
             images, step, name=name, seed=step_seed, image_sets=image_sets, translator=translator

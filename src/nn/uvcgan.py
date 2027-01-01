@@ -23,17 +23,13 @@ class UVCGAN(TranslationModel):
         *,
         generator: Callable[[], ViTUNetGenerator],
         init_gain: float,
-        seed: int,
     ) -> None:
         super().__init__()
 
-        # Build both networks in PLB order without consuming the caller's CPU RNG.
-        with torch.random.fork_rng(devices=[]):
-            torch.random.default_generator.manual_seed(seed)
-            self.synthetic_to_tem = generator()
-            init_weights(self.synthetic_to_tem, {"name": "normal", "init_gain": init_gain})
-            self.tem_to_synthetic = generator()
-            init_weights(self.tem_to_synthetic, {"name": "normal", "init_gain": init_gain})
+        self.synthetic_to_tem = generator()
+        init_weights(self.synthetic_to_tem, {"name": "normal", "init_gain": init_gain})
+        self.tem_to_synthetic = generator()
+        init_weights(self.tem_to_synthetic, {"name": "normal", "init_gain": init_gain})
 
     @runtime_check
     def translate_batch(

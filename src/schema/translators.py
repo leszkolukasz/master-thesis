@@ -39,7 +39,6 @@ class ViTUNetConfig:
 class UVCGANConfig(ModelConfig):
     _target_: str = "src.nn.uvcgan.UVCGAN"
     generator: ViTUNetConfig = MISSING
-    seed: int = MISSING
     init_gain: float = MISSING
 
 

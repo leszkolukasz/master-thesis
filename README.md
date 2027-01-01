@@ -81,13 +81,22 @@ Comma-separated values launch a grid of independent runs:
 
 ```bash
 just train --multirun \
-  task=uvcgan_train seed=42,43,44 \
+  task=uvcgan_train train.seed=42,43,44 \
   train.max_epochs=10 \
   tracker.group=uvcgan_seeds \
   tracker.group_description="Compare UVCGAN training seeds"
 ```
 
-Pass `tracker.group` to set a clear group name; resuming a run keeps its existing group.
+Vary `train.seed` to repeat training while keeping the evaluation samples and perturbations
+fixed. Set `evaluation.seed` to change those draws. The data preparation commands use
+`manifest.seed` for the split and `spire.seed` for synthetic test data.
+
+Use `train.deterministic=true` to request deterministic PyTorch algorithms. To resume at
+an epoch boundary, set `train.resume_from` to the path of `last.ckpt` and keep the original
+`train.seed`. Older checkpoints without RNG state can still supply weights for inference
+or initialization.
+
+Pass `tracker.group` to set a clear group name. Resuming a run keeps its existing group.
 
 ### Evaluation
 

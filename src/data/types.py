@@ -17,6 +17,7 @@ class SourceImage(NamedTuple):
 
     pixels: GrayImage
     pixels_per_nm: float
+    augmentation_seed: int | None = None
 
 
 type Transform = Callable[[SourceImage], Float32[Tensor, "1 H W"]]

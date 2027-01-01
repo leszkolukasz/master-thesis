@@ -50,7 +50,9 @@ def test_defaults() -> None:
     assert config.typecheck
 
 
-@pytest.mark.parametrize("override", ["dataset.typo=true", "seed=invalid", "typecheck=bad"])
+@pytest.mark.parametrize(
+    "override", ["dataset.typo=true", "manifest.seed=invalid", "typecheck=bad"]
+)
 def test_invalid_override(override: str) -> None:
     with pytest.raises(ConfigCompositionException):
         prepare_config(override)

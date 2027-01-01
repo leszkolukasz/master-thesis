@@ -25,12 +25,13 @@ from src.utils import configure_runtime_typecheck, log_step, setup_logging
 from src.utils.device import resolve_device
 from src.utils.hydra import typed_config, typed_instantiate
 from src.utils.progress import progress_session
+from src.utils.seeding import derive_seed, seeded
 
 register_configs()
 
 
 def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir: Path) -> None:
-    seed_everything(config.seed, workers=True)
+    seed_everything(config.train.seed, workers=True)
 
     chkpt_directory = checkpoint_directory(
         config.storage.checkpoints,
@@ -45,11 +46,15 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
 
     digest = log_run_metadata(config, tracker=tracker)
 
-    model = typed_instantiate[nn.Module](config.model)
-    initialize_weights_from_donor(model, config.initialization)
-    task = typed_instantiate[Task](config.task, model=model)
+    with seeded(derive_seed(config.train.seed, "model")):
+        model = typed_instantiate[nn.Module](config.model)
 
-    # TODO: PLB also has validation based constrains.
+    initialize_weights_from_donor(model, config.initialization)
+
+    with seeded(derive_seed(config.train.seed, "task")):
+        task = typed_instantiate[Task](config.task, model=model)
+
+    # TODO: Decide which PLB validation constraints should govern checkpoint selection.
     best_chkpt_callback = ModelCheckpoint(
         dirpath=chkpt_directory,
         filename="best",
@@ -89,26 +94,32 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
             enable_progress_bar=False,
             enable_model_summary=True,
             num_sanity_val_steps=0,
-            reload_dataloaders_every_n_epochs=1,  # Training seed is based on epoch number.
+            reload_dataloaders_every_n_epochs=1,  # Refresh sampling and augmentation streams.
             callbacks=callbacks,
         )
         trainer.fit(task, datamodule=data, ckpt_path=config.train.resume_from)
 
     if best_chkpt_callback.best_model_path:
         logger.info("Best checkpoint {}", best_chkpt_callback.best_model_path)
-        tracker.log_artifact(best_chkpt_callback.best_model_path)
+        if tracker.run_id is not None:
+            tracker.log_artifact(best_chkpt_callback.best_model_path)
 
     if config.test:
         if not best_chkpt_callback.best_model_path:
             raise RuntimeError("No best checkpoint available for test evaluation")
-        with log_step("Evaluating best checkpoint on the test split"):
-            evaluation = prepare_evaluation(config, split="test", comparisons=config.test)
+        with (
+            seeded(config.evaluation.seed),
+            log_step("Evaluating best checkpoint on the test split"),
+        ):
             runner = TranslationRunner.from_checkpoint(
                 Path(best_chkpt_callback.best_model_path),
                 device=resolve_device(config.evaluation.device),
                 batch_size=config.evaluation.batch_size,
             )
-            results = evaluation.evaluate(runner).results
+            evaluation = prepare_evaluation(
+                config, split="test", comparisons=config.test, translator=runner
+            )
+            results = evaluation.evaluate().results
             log_results(results, tracker=tracker, artifacts_dir=output_dir / "artifacts")
 
 

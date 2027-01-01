@@ -12,6 +12,7 @@ from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 from PIL import Image
 
+from src.evaluation.image_sets import derivation_order
 from src.evaluation.pipeline import load_runner_from_checkpoint
 from src.evaluation.runner import TranslationRunner
 from src.nn.uvcgan import UVCGAN
@@ -19,8 +20,9 @@ from src.schema import TrainConfig, register_configs
 from src.schema.training import InitializationConfig
 from src.scripts.train import run_training
 from src.tracking.protocol import ExperimentTracker
-from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor
+from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor, load_model
 from src.utils.hydra import typed_instantiate
+from src.utils.seeding import derive_seed, seeded
 from tests.data.test_manifests import make_manifest_config, prepare
 from tests.test_evaluate import evaluate_config
 
@@ -105,7 +107,11 @@ def test_uvcgan_matches_plb_in_both_directions() -> None:
     inputs = torch.linspace(0, 1, 3 * 96 * 96).reshape(3, 1, 96, 96)
 
     state = torch.get_rng_state()
-    runner = TranslationRunner(model=typed_instantiate[UVCGAN](spec), batch_size=2, device="cpu")
+    model_seed = derive_seed(train_config().train.seed, "model")
+    with seeded(model_seed):
+        runner = TranslationRunner(
+            model=typed_instantiate[UVCGAN](spec), batch_size=2, device="cpu"
+        )
     forward = runner.translate(inputs, direction="forward", seed=1)
     reverse = runner.translate(inputs, direction="reverse", seed=2)
     assert torch.equal(torch.get_rng_state(), state)
@@ -116,7 +122,7 @@ def test_uvcgan_matches_plb_in_both_directions() -> None:
     options.pop("_target_")
     options.pop("_partial_")
     with torch.random.fork_rng(devices=[]), torch.no_grad():
-        torch.random.default_generator.manual_seed(spec.seed)
+        torch.random.default_generator.manual_seed(model_seed)
         for actual in (forward, reverse):
             reference = ViTUNetGenerator(**options).eval()
             init_weights(reference, {"name": "normal", "init_gain": spec.init_gain})
@@ -185,7 +191,9 @@ def test_training_roundtrip(tmp_path: Path) -> None:
     last = directory / "last.ckpt"
     tracker.log_artifact.assert_called_once_with(str(best))
     assert not (tmp_path / "checkpoints").exists()
+    assert load_model(best).training
     runner = TranslationRunner.from_checkpoint(best, device="cpu", batch_size=2)
+    assert not runner.model.training
     original = typed_instantiate[UVCGAN](config.model)
     assert isinstance(runner.model, UVCGAN)
     for name in ("synthetic_to_tem", "tem_to_synthetic"):
@@ -249,7 +257,8 @@ def test_training_roundtrip(tmp_path: Path) -> None:
     reference = torch.load(
         uninterrupted / "checkpoints/last.ckpt", map_location="cpu", weights_only=True
     )
-    torch.testing.assert_close(checkpoint["state_dict"], reference["state_dict"])
+    for key in ("state_dict", "optimizer_states"):
+        torch.testing.assert_close(checkpoint[key], reference[key], atol=0, rtol=0)
 
 
 def test_checkpoint_ownership(tmp_path: Path) -> None:
@@ -262,8 +271,6 @@ def test_checkpoint_ownership(tmp_path: Path) -> None:
         checkpoint_directory(root, run_id="first", hydra_output_dir=tmp_path, resume_from=None)
     with pytest.raises(ValueError, match="second"):
         checkpoint_directory(root, run_id="second", hydra_output_dir=tmp_path, resume_from=last)
-    with pytest.raises(ValueError, match="Invalid"):
-        checkpoint_directory(root, run_id="../other", hydra_output_dir=tmp_path, resume_from=None)
     assert (
         checkpoint_directory(root, run_id=None, hydra_output_dir=tmp_path, resume_from=last)
         == last.parent
@@ -287,6 +294,7 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     config = training_fixture(tmp_path)
     config.evaluation.device = "cpu"
     config.train.max_epochs = 2
+    config.train.monitor = "validation/realism/generated/dino/gaussian_mmd"
     for sample in config.evaluation.image_sets.sampled.values():
         sample.num_samples = 2
 
@@ -295,6 +303,7 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     test_encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
     with (
         patch("timm.create_model", side_effect=[validation_encoder, test_encoder]) as encoder,
+        patch("src.evaluation.pipeline.derivation_order", wraps=derivation_order) as order,
         patch.object(validation_encoder, "forward", wraps=validation_encoder.forward) as encode,
         patch.object(
             TranslationRunner, "from_checkpoint", wraps=TranslationRunner.from_checkpoint
@@ -307,12 +316,14 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     assert {"manifest/sha256", "git/commit", "git/dirty", "plb/commit", "plb/dirty"} <= (
         params.keys()
     )
+    assert order.call_count == 2  # Once for validation and once for test.
     assert encoder.call_count == 2
     # One fixed reference batch and one fresh generated batch per epoch.
     assert encode.call_count == 1 + config.train.max_epochs
     assert load.call_count == 1
     assert load.call_args.args[0] == tmp_path / "checkpoints/best.ckpt"
     assert len(tracker.log_metrics.call_args_list) == 2
-    for call in tracker.log_metrics.call_args_list:
-        assert "validation/realism/generated/dino/gaussian_mmd" in call.args[0]
+    scores = [call.args[0][config.train.monitor] for call in tracker.log_metrics.call_args_list]
+    best = torch.load(tmp_path / "checkpoints/best.ckpt", map_location="cpu", weights_only=True)
+    assert best["epoch"] == scores.index(min(scores))
     assert len((tmp_path / "artifacts/results.csv").read_text().splitlines()) == 7

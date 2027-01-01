@@ -91,6 +91,10 @@ class SyntheticDataset(Dataset[SyntheticSample]):
         return self.metadata.n_files * self.metadata.n_images_per_file
 
     def __getitem__(self, index: int) -> SyntheticSample:
+        return self.sample(index)
+
+    def sample(self, index: int, *, augmentation_seed: int | None = None) -> SyntheticSample:
+        """Read a sample with an optional per-draw seed for training crops."""
         if not 0 <= index < len(self):
             raise IndexError(index)
 
@@ -106,6 +110,12 @@ class SyntheticDataset(Dataset[SyntheticSample]):
 
         return SyntheticSample(
             sample_id=f"{self.directory.name}:{file_index}:{index_in_file}",
-            image=self.transform(SourceImage(pixels=image, pixels_per_nm=self.pixels_per_nm)),
+            image=self.transform(
+                SourceImage(
+                    pixels=image,
+                    pixels_per_nm=self.pixels_per_nm,
+                    augmentation_seed=augmentation_seed,
+                )
+            ),
             parameters=CrystalParameters(**parameters),
         )

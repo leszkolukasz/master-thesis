@@ -16,7 +16,7 @@ from src.schema.data import PreprocessingConfig
 
 def rescale(source: SourceImage, config: PreprocessingConfig) -> GrayImage:
     """Resize the entire image to the target physical scale before cropping."""
-    image, pixels_per_nm = source
+    image, pixels_per_nm = source.pixels, source.pixels_per_nm
     if (
         image.ndim != 2
         or image.dtype != np.uint8
@@ -48,17 +48,31 @@ def evaluation_transform(config: PreprocessingConfig) -> Compose:
     )
 
 
+def _training_crop(
+    source: SourceImage, *, config: PreprocessingConfig, crop: RandomRotatedShiftedCrop
+) -> GrayImage:
+    rng = (
+        np.random.default_rng(source.augmentation_seed)
+        if source.augmentation_seed is not None
+        else None
+    )
+    return crop(rescale(source, config), rng=rng)
+
+
 def synthetic_train_transform(config: PreprocessingConfig) -> Compose:
     """Apply PLB's uniform SPIRE crop and scale uint8 pixels to [0, 1]."""
     return Compose(
         [
-            partial(rescale, config=config),
-            RandomRotatedShiftedCrop(
-                target_px=config.image_size,
-                interpolation="cubic",
-                distribution="uniform",
-                allow_background_crop=False,
-                allow_horizontal_flips=False,
+            partial(
+                _training_crop,
+                config=config,
+                crop=RandomRotatedShiftedCrop(
+                    target_px=config.image_size,
+                    interpolation="cubic",
+                    distribution="uniform",
+                    allow_background_crop=False,
+                    allow_horizontal_flips=False,
+                ),
             ),
             ToTensor(),
         ]
@@ -69,13 +83,16 @@ def experimental_train_transform(config: PreprocessingConfig) -> Compose:
     """Apply PLB's TEM flips and normally distributed shifts after physical rescaling."""
     return Compose(
         [
-            partial(rescale, config=config),
-            RandomRotatedShiftedCrop(
-                target_px=config.image_size,
-                interpolation="linear",
-                distribution="normal",
-                allow_background_crop=False,
-                allow_horizontal_flips=True,
+            partial(
+                _training_crop,
+                config=config,
+                crop=RandomRotatedShiftedCrop(
+                    target_px=config.image_size,
+                    interpolation="linear",
+                    distribution="normal",
+                    allow_background_crop=False,
+                    allow_horizontal_flips=True,
+                ),
             ),
             ToTensor(),
         ]

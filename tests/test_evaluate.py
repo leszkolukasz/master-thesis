@@ -206,9 +206,7 @@ def test_wandb_records_evaluation_images() -> None:
         ("[real,synthetic,generated]", False, True),
     ],
 )
-def test_standalone_inputs(
-    candidates: str | None, backgrounds: bool, translates: bool
-) -> None:
+def test_standalone_inputs(candidates: str | None, backgrounds: bool, translates: bool) -> None:
     overrides = [] if candidates is None else [f"comparisons.realism.candidates={candidates}"]
     if translates:
         overrides.append("checkpoint.run_id=run-1")

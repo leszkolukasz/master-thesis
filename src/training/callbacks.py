@@ -3,7 +3,6 @@
 from dataclasses import asdict
 from typing import Any
 
-import torch
 from lightning.pytorch import Callback, LightningModule, Trainer
 from lightning.pytorch.utilities.types import STEP_OUTPUT
 from loguru import logger
@@ -15,6 +14,7 @@ from src.nn.translation import TranslationModel
 from src.schema import TrainConfig
 from src.tasks import Task
 from src.tracking.protocol import ExperimentTracker
+from src.utils.seeding import RNGState, capture_rng_state, restore_rng_state, seeded
 
 
 class BatchProgress(Callback):
@@ -52,8 +52,9 @@ class TrainingRun(Callback):
         self, *, config: TrainConfig, tracker: ExperimentTracker, manifest_digest: str
     ) -> None:
         self.tracker = tracker
-        self.seed = config.seed
+        self.resume_rng: RNGState | None = None
         self.metadata = {
+            "train_seed": config.train.seed,
             "model_config": asdict(config.model),
             "task_config": asdict(config.task),
             "preprocessing": asdict(config.preprocessing),
@@ -62,18 +63,24 @@ class TrainingRun(Callback):
         }
 
     def on_train_epoch_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        # Reproduce stochastic layers (including PLB PatchGAN dropout) after resume.
-        torch.manual_seed(self.seed + trainer.current_epoch)
+        if self.resume_rng is not None:
+            restore_rng_state(self.resume_rng)
+            self.resume_rng = None
 
     def on_save_checkpoint(
         self, trainer: Trainer, pl_module: LightningModule, checkpoint: dict[str, Any]
     ) -> None:
         checkpoint.update(self.metadata)
+        checkpoint["rng_state"] = capture_rng_state()
 
     def on_load_checkpoint(
         self, trainer: Trainer, pl_module: LightningModule, checkpoint: dict[str, Any]
     ) -> None:
-        for key in ("model_config", "task_config", "preprocessing", "manifest_sha256", "run_id"):
+        if "rng_state" not in checkpoint:
+            raise ValueError("This checkpoint lacks RNG state. Load weights instead of resuming.")
+
+        self.resume_rng = checkpoint["rng_state"]
+        for key in self.metadata:
             if checkpoint[key] != self.metadata[key]:
                 raise ValueError(f"Cannot resume with different {key}")
 
@@ -102,25 +109,26 @@ class ValidationMetrics(Callback):
         ):
             raise TypeError("Image evaluation requires a translation task")
 
-        with torch.random.fork_rng(
-            devices=[pl_module.device] if pl_module.device.type == "cuda" else []
-        ):
+        with seeded(self.config.evaluation.seed):
             if self.evaluation is None:
+                # The runner references the live model, whose weights change in place.
+                runner = TranslationRunner(
+                    model=pl_module.inference_model,
+                    batch_size=self.config.evaluation.batch_size,
+                    device=str(pl_module.device),
+                )
                 self.evaluation = prepare_evaluation(
-                    self.config, split="validation", comparisons=self.config.validation
+                    self.config,
+                    split="validation",
+                    comparisons=self.config.validation,
+                    translator=runner,
                 )
 
-            runner = TranslationRunner(
-                model=pl_module.inference_model,
-                batch_size=self.config.evaluation.batch_size,
-                device=str(pl_module.device),
-            )
+            scores = self.evaluation.evaluate().results
 
-            # TODO: coś lepszego
-            for score in self.evaluation.evaluate(runner).results:
-                key = "/".join(
-                    ("validation", score.evaluation, score.candidate, score.extractor, score.metric)
-                )
-
-                # TODO: wgl gdzie to bedzie zalogowane?
-                pl_module.log(key, score.value, logger=False)
+        metrics = {
+            f"validation/{s.evaluation}/{s.candidate}/{s.extractor}/{s.metric}": s.value
+            for s in scores
+        }
+        # Keep scores available to ModelCheckpoint. Only TrainingRun writes to our tracker.
+        pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)

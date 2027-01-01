@@ -8,34 +8,38 @@ from torch import nn
 from src.nn.translation import TranslationModel
 from src.schema.training import InitializationConfig
 from src.utils.hydra import typed_instantiate
+from src.utils.seeding import seeded
 
 
 def load_model(path: Path) -> nn.Module:
-    """Rebuild the inference model from a trusted thesis Lightning checkpoint."""
+    """Restore weights from a trusted checkpoint."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    model = typed_instantiate[nn.Module](checkpoint["model_config"])
+    model_config = dict(checkpoint["model_config"])
+    model_config.pop("seed", None)  # Legacy UVCGAN checkpoints included initialization seeds.
+    with seeded(0):  # Initialization is discarded by strict weight loading.
+        model = typed_instantiate[nn.Module](model_config)
     state = {
         name.removeprefix("model."): value
         for name, value in checkpoint["state_dict"].items()
         if name.startswith("model.")
     }
     model.load_state_dict(state, strict=True)
-    return model.eval()  # TODO: implicit eval, to źle
+    return model
 
 
 def load_translation_model(
     path: Path | None = None, *, run_id: str | None = None, checkpoint_root: Path | None = None
 ) -> TranslationModel:
     """Load translation model by run id or checkpoint path."""
-    if run_id is not None:
-        if path is not None:
-            raise ValueError("Specify one of: checkpoint path or a run ID")
-        if checkpoint_root is None:
-            raise ValueError("Specify a checkpoint root directory")
+    if (path is None) == (run_id is None):
+        raise ValueError("Provide exactly one of path or run_id")
+
+    if path is None:
+        if checkpoint_root is None or run_id is None:
+            raise ValueError("Provide checkpoint_root when loading by run_id")
 
         path = checkpoint_root / run_id / "best.ckpt"
 
-    assert path is not None
     model = load_model(path)
     if not isinstance(model, TranslationModel):
         raise TypeError("Expected a translation model")

@@ -2,7 +2,6 @@ defaults:
   - /schema/model/uvcgan@_here_
   - _self_
 
-seed: ${seed}
 init_gain: 0.02
 generator:
   image_shape: [1, "${preprocessing.image_size}", "${preprocessing.image_size}"]

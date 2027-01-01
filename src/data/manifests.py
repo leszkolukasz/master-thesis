@@ -185,16 +185,16 @@ def save_manifest(
         )
 
     experimental_splits = split_experimental(
-        experimental_records, settings.experimental, config.seed
+        experimental_records, settings.experimental, settings.seed
     )
     experimental_csv = _experimental_csv(experimental_splits)
 
-    background_splits = split_backgrounds(background_records, settings.backgrounds, config.seed)
+    background_splits = split_backgrounds(background_records, settings.backgrounds, settings.seed)
     background_csv = _background_csv(background_splits)
 
     manifest = Manifest(
         name=config.manifest_name,
-        seed=config.seed,
+        seed=settings.seed,
         min_size_nm=config.preprocessing.image_size_nm,
         experimental=ImageSplitManifest(
             target_ratios=settings.experimental,

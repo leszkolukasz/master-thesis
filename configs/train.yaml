@@ -15,6 +15,7 @@ tags:
 initialization: {}
 
 train:
+  seed: 42
   accelerator: auto
   precision: 32-true
   deterministic: false

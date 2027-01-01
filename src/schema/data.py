@@ -76,6 +76,7 @@ class SyntheticSplits:
 
 @dataclass
 class ManifestConfig:
+    seed: int = MISSING
     experimental: SplitRatios = MISSING
     backgrounds: SplitRatios = MISSING
     synthetic: SyntheticSplits = MISSING

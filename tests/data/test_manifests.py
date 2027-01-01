@@ -96,7 +96,7 @@ def test_grouped_split_is_independent_of_csv_order(config: PrepareConfig) -> Non
     assert prepare(config) == directory
     assert load_experimental_splits(directory, config.dataset) == splits
 
-    config.seed += 1
+    config.manifest.seed += 1
     with pytest.raises(FileExistsError, match="manifest_name"):
         prepare(config)
     assert load_experimental_splits(directory, config.dataset) == splits
@@ -151,7 +151,11 @@ def test_random_splits_and_background_draws(config: PrepareConfig) -> None:
 
     def draw() -> ImageSet:
         return sample_background_sets(
-            config, manifest_directory=directory, split="validation", image_sets=image_sets
+            config,
+            seed=config.manifest.seed,
+            manifest_directory=directory,
+            split="validation",
+            image_sets=image_sets,
         )["textures"]
 
     first = draw()
@@ -160,7 +164,7 @@ def test_random_splits_and_background_draws(config: PrepareConfig) -> None:
     assert set(first.source_ids) <= {r.filename for r in backgrounds["validation"]}
     assert torch.equal(first.images, draw().images)
 
-    config.seed += 1
+    config.manifest.seed += 1
     assert first.source_ids != draw().source_ids
     spec.replacement = False
     with pytest.raises(ValueError, match="Insufficient distinct"):

@@ -41,7 +41,6 @@ from src.schema.translators import CheckpointConfig, ModelConfig, UVCGANConfig
 
 @dataclass
 class BaseConfig:
-    seed: int = MISSING
     typecheck: bool = MISSING
     dataset: DatasetConfig = MISSING
     storage: StorageConfig = MISSING

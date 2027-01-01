@@ -4,6 +4,7 @@ defaults:
   - _self_
 
 manifest:
+  seed: 42
   experimental:
     train: 0.70
     validation: 0.15

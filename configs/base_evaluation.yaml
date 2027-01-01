@@ -6,6 +6,7 @@ defaults:
   - _self_
 
 evaluation:
+  seed: 42
   device: auto
   batch_size: 32
   num_samples: 192

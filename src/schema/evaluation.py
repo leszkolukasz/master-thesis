@@ -71,6 +71,7 @@ class TwoSampleEvaluationConfig:
 
 @dataclass
 class EvaluationConfig:
+    seed: int = MISSING
     device: str = MISSING
     batch_size: int = MISSING
     num_samples: int = MISSING

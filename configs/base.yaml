@@ -3,7 +3,6 @@ defaults:
   - storage: local
   - _self_
 
-seed: 42
 typecheck: true
 manifest_name: ${dataset.name}_v4
 spire_name: dataset_03_test_v1

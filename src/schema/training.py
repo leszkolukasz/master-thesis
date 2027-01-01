@@ -27,6 +27,7 @@ type Precision = Literal[
 
 @dataclass
 class TrainingConfig:
+    seed: int = MISSING
     max_epochs: int = MISSING
     accelerator: str = MISSING
     batch_size: int = MISSING

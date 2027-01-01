@@ -17,6 +17,7 @@ from src.tracking.metadata import configure_tracker_group, log_run_metadata
 from src.tracking.protocol import ExperimentTracker, RunStatus
 from src.utils import configure_runtime_typecheck, log_step, setup_logging
 from src.utils.hydra import typed_config, typed_instantiate
+from src.utils.seeding import seeded
 
 register_configs()
 
@@ -31,7 +32,7 @@ def main(cfg: DictConfig) -> None:
     tracker = typed_instantiate[ExperimentTracker](config.tracker)
     status: RunStatus = "failed"
     try:
-        with logger.catch(reraise=True):
+        with logger.catch(reraise=True), seeded(config.evaluation.seed):
             logger.info("Tracker run ID: {}", tracker.run_id)
             artifacts_dir = Path(HydraConfig.get().runtime.output_dir) / "artifacts"
             run_evaluation(config, tracker=tracker, artifacts_dir=artifacts_dir)

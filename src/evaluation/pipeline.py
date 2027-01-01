@@ -24,6 +24,7 @@ from src.schema.evaluation import EvaluationConfig, TwoSampleEvaluationConfig
 from src.training.checkpoints import load_translation_model
 from src.utils.device import resolve_device
 from src.utils.hydra import typed_instantiate
+from src.utils.seeding import derive_seed
 
 
 def build_evaluator(
@@ -109,21 +110,21 @@ class ModelEvaluator:
         translator: TranslationRunner | None,
     ) -> None:
         self.graph = config.image_sets
+        self.order = derivation_order(self.graph, translator=translator)
         self.seed = seed
         self.inputs = inputs
         self.evaluator = build_evaluator(config, comparisons)
         self.translator = translator
         self.cache = build_feature_cache(config, comparisons, inputs.image_sets)
 
-    def evaluate(self, translator: TranslationRunner | None = None) -> EvaluationOutput:
-        """Apply translations once and scope derived features to this call."""
-        active = translator if translator is not None else self.translator
-        derived = derive_image_sets(  # TODO: czy musimy to budować przy kazdym call?
+    def evaluate(self) -> EvaluationOutput:
+        # Needs to be rederived as model's weights have changed.
+        derived = derive_image_sets(
             self.inputs.image_sets,
             graph=self.graph,
-            order=derivation_order(self.graph, translator=active),
+            order=self.order,
             seed=self.seed,
-            translator=active,
+            translator=self.translator,
         )
 
         with self.cache.evaluation(derived) as features:
@@ -150,6 +151,6 @@ def prepare_evaluation(
         config=config.evaluation,
         comparisons=comparisons,
         inputs=inputs,
-        seed=config.seed,
+        seed=derive_seed(config.evaluation.seed, split, "transforms"),
         translator=translator,
     )
