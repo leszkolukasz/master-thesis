@@ -4,6 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+import torch
+
 from external.PLB.evaluation.src.plbevaluation.evaluator import (
     EvaluationResult,
     Evaluator,
@@ -118,9 +120,11 @@ class EvaluationPipeline:
         The feature cache drops embeddings of generated images on exit. The caller
         can still use the images themselves for previews without translating again.
         """
-        generated_sets = self.image_provider.generate_metric_sets()
-        with self.feature_cache.evaluation(generated_sets) as features:
-            results = self.evaluator.evaluate(features)
+        # Disable autocast to avoid mixed precision in evaluation.
+        with torch.autocast("cuda", enabled=False), torch.autocast("cpu", enabled=False):
+            generated_sets = self.image_provider.generate_metric_sets()
+            with self.feature_cache.evaluation(generated_sets) as features:
+                results = self.evaluator.evaluate(features)
 
         return EvaluationOutput(
             results=results, image_sets=self.image_provider.fixed_sets | generated_sets

@@ -44,7 +44,7 @@ class TranslationRunner:
     ) -> Float32[Tensor, "n 1 h w"]:
         """Translate normalized grayscale images and return them on the CPU in input order.
 
-        The seed controls random sampling across the entire call, including all batches.
+        Stochastic models share a single seeded random generator across all batches.
         """
         if direction not in self.directions:
             raise ValueError(f"Translation model does not support {direction}")

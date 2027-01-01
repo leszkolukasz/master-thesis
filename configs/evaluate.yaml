@@ -19,8 +19,13 @@ comparisons:
     candidates: [real, real_noisy, real_blurred, synthetic, synthetic_microscopic]
     metrics:
       dino: [gaussian_mmd, polynomial_mmd]
+      dinov3: [gaussian_mmd, polynomial_mmd]
+      em_dino: [gaussian_mmd, polynomial_mmd]
+      cem: [gaussian_mmd, polynomial_mmd]
 
 evaluation:
+  num_samples: 32
+
   image_sets:
     derived:
       real_noisy:

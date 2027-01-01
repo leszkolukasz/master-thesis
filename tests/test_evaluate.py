@@ -14,10 +14,12 @@ from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from external.PLB.evaluation.src.plbevaluation.metrics import MMD, GaussianKernel, PolynomialKernel
 from src.evaluation.pipeline import build_evaluator
 from src.evaluation.sampling import EvaluationInputs
+from src.integrations.plb import extractors
 from src.schema import EvaluateConfig, register_configs
 from src.schema.evaluation import DinoConfig
 from src.scripts.evaluate import run_evaluation
 from src.tracking.protocol import ExperimentTracker
+from src.utils.files import file_sha256
 from src.utils.hydra import typed_instantiate
 
 
@@ -53,6 +55,9 @@ def test_calibration(tmp_path: Path) -> None:
         f"storage.manifests={tmp_path}",
         "evaluation.device=cpu",
         "evaluation.batch_size=2",
+        "~comparisons.realism.metrics.dinov3",
+        "~comparisons.realism.metrics.em_dino",
+        "~comparisons.realism.metrics.cem",
         "evaluation.metrics.gaussian_mmd.kernel.bandwidths=[0.25,0.75]",
     )
     assert isinstance(config.evaluation.extractors["dino"], DinoConfig)
@@ -96,7 +101,11 @@ def test_calibration(tmp_path: Path) -> None:
         scores = run_evaluation(config, tracker=tracker, artifacts_dir=tmp_path)
         assert load.call_count == 2
         load.assert_any_call(
-            "vit_small_patch14_dinov2.lvd142m", pretrained=True, num_classes=0, img_size=224
+            "vit_small_patch14_dinov2.lvd142m",
+            pretrained=True,
+            num_classes=0,
+            img_size=224,
+            global_pool="token",
         )
 
     assert len(scores) == 15
@@ -154,7 +163,6 @@ def test_bad_override(override: str) -> None:
     ("override", "message"),
     [
         ("evaluation.batch_size=0", "batch size"),
-        ("+comparisons.realism.metrics.cem=[gaussian_mmd]", "checkpoint_path"),
         ("comparisons.realism.reference=typo", "Unknown image set"),
         ("comparisons.realism.metrics.dino=[unknown]", "Unknown metric"),
         ("+comparisons.realism.metrics.typo=[gaussian_mmd]", "Unknown extractor"),
@@ -266,3 +274,57 @@ def test_tracker_preview_steps() -> None:
         tracker = typed_instantiate[ExperimentTracker](evaluate_config("tracker=mlflow").tracker)
         tracker.log_image(image, name="preview/forward", step=4)
         log_image.assert_called_once_with(image, key="preview/forward", step=4)
+
+
+def test_cem_download_and_reuse(tmp_path: Path) -> None:
+    config = evaluate_config()
+    cem = config.evaluation.extractors["cem"]
+    checkpoint = tmp_path / "checkpoints" / extractors.CEM_FILENAME
+    local = tmp_path / "custom.pt"
+    local.write_bytes(b"weights")
+
+    with (
+        patch.object(torch.hub, "get_dir", return_value=str(tmp_path)),
+        patch.object(extractors, "CEM_SHA256", file_sha256(local)),
+        patch.object(extractors, "CEM_URL", local.as_uri()),
+        patch.object(
+            torch.hub, "download_url_to_file", wraps=torch.hub.download_url_to_file
+        ) as download,
+        patch.object(extractors, "CEMResNet50FeatureExtractor", return_value=None) as encoder,
+    ):
+        extractors.cem_resnet50(local)
+        download.assert_not_called()
+        assert encoder.call_args.kwargs["checkpoint_path"] == str(local)
+
+        for _ in range(2):
+            typed_instantiate[object](cem)
+            assert encoder.call_args.kwargs["checkpoint_path"] == str(checkpoint)
+
+        download.assert_called_once_with(
+            extractors.CEM_URL, str(checkpoint), hash_prefix=extractors.CEM_SHA256, progress=False
+        )
+
+
+def test_em_dino_cls_embeddings(tmp_path: Path) -> None:
+    config = evaluate_config()
+    checkpoint = tmp_path / "weights.pt"
+
+    class StubEncoder(torch.nn.Identity):
+        mean = 0.5
+        std = 0.25
+
+    encoder = StubEncoder()
+    cls = torch.tensor([[3.0, 4.0]])
+
+    with (
+        patch("omniem.EMEncoder.load", return_value=encoder) as load,
+        patch.object(encoder, "forward", return_value={"cls": cls}) as forward,
+        patch.object(extractors, "_cached_checkpoint", return_value=checkpoint),
+    ):
+        model = typed_instantiate[torch.nn.Module](config.evaluation.extractors["em_dino"])
+        features = model(torch.full((1, 1, 96, 96), 0.75))
+
+    load.assert_called_once_with("emdinov1", checkpoint, device="cpu", dtype=torch.float32)
+    assert forward.call_args.kwargs == {"return_cls": True, "squeeze": "z"}
+    torch.testing.assert_close(forward.call_args.args[0], torch.ones(1, 1, 224, 224))
+    torch.testing.assert_close(features, torch.tensor([[0.6, 0.8]]))

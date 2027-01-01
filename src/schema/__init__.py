@@ -18,6 +18,7 @@ from src.schema.data import (
 from src.schema.evaluation import (
     CEMConfig,
     DinoConfig,
+    EMDinoConfig,
     EvaluationConfig,
     GaussianKernelConfig,
     MMDConfig,
@@ -167,7 +168,8 @@ def register_configs() -> None:
     store.store(group="schema/tracker", name="wandb", node=WandbTrackerConfig, replace=True)
     store.store(group="schema/tracker", name="none", node=NullTrackerConfig, replace=True)
     store.store(group="schema/model", name="uvcgan", node=UVCGANConfig, replace=True)
-    store.store(group="schema/extractor", name="dinov2", node=DinoConfig, replace=True)
+    store.store(group="schema/extractor", name="dino", node=DinoConfig, replace=True)
+    store.store(group="schema/extractor", name="em_dino", node=EMDinoConfig, replace=True)
     store.store(group="schema/extractor", name="cem", node=CEMConfig, replace=True)
     store.store(group="schema/metric", name="mmd", node=MMDConfig, replace=True)
     store.store(group="schema/kernel", name="gaussian", node=GaussianKernelConfig, replace=True)

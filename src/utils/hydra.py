@@ -10,8 +10,9 @@ _EXECUTION_WHITELIST = (
     "src.*",
     "torch.optim.*",
     "external.PLB.uvcgan.models.generator.vitunet.ViTUNetGenerator",
-    "external.PLB.evaluation.src.plbevaluation.extractors.encoders.DinoFeatureExtractor",
-    "external.PLB.evaluation.src.plbevaluation.extractors.encoders.CEMResNet50FeatureExtractor",
+    "external.PLB.evaluation.src.plbevaluation.extractors.dino.DinoFeatureExtractor",
+    "external.PLB.evaluation.src.plbevaluation.extractors.dino.EMDinoFeatureExtractor",
+    "external.PLB.evaluation.src.plbevaluation.extractors.cem.CEMResNet50FeatureExtractor",
     "external.PLB.evaluation.src.plbevaluation.metrics.*",
 )
 

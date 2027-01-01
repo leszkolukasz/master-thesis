@@ -203,7 +203,7 @@ def test_training_roundtrip(tmp_path: Path) -> None:
     assert all(np.isfinite(value) for value in metrics.values())
     assert {"train/loss/generator", "train/loss/discriminator", "val/loss/cycle"} <= metrics.keys()
 
-    assert metrics["monitor"] == metrics["monitor/best"] == metrics["val/loss/cycle"]
+    assert metrics["monitor/current"] == metrics["monitor/best"] == metrics["val/loss/cycle"]
     assert metrics["train/loss/discriminator"] == pytest.approx(
         metrics["train/loss/discriminator_real"] + metrics["train/loss/discriminator_fake"]
     )
@@ -284,7 +284,7 @@ def test_training_roundtrip(tmp_path: Path) -> None:
     checkpoint = torch.load(last, map_location="cpu", weights_only=True)
     assert [call.kwargs["step"] for call in tracker.log_metrics.call_args_list] == [0, 1]
     resumed = tracker.log_metrics.call_args.args[0]
-    assert resumed["monitor/best"] == min(metrics["monitor"], resumed["monitor"])
+    assert resumed["monitor/best"] == min(metrics["monitor/current"], resumed["monitor/current"])
     assert resumed["perf/train_total_s"] == pytest.approx(
         metrics["perf/epoch_s"] + resumed["perf/epoch_s"]
     )
@@ -525,3 +525,29 @@ def test_cache_follows_translation_dependencies(tmp_path: Path) -> None:
     assert not torch.equal(first.image_sets["blurred"].images, second.image_sets["blurred"].images)
     assert runner.translate.call_count == 2
     assert encode.call_count == 3  # One fixed reference and two fresh candidates.
+
+
+def test_evaluation_isolated_from_training_autocast(tmp_path: Path) -> None:
+    config = training_fixture(tmp_path)
+    for name in ("real_reference", "synthetic"):
+        config.evaluation.image_sets.sampled[name].num_samples = 2
+
+    comparison = replace(config.test["realism"], candidates=["synthetic"])
+    encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
+    with patch("timm.create_model", return_value=encoder):
+        pipeline = prepare_evaluation_pipeline(
+            config, split="test", comparisons={"realism": comparison}
+        )
+
+    # Use a matrix product to detect autocast inside the metric.
+    metric = Mock(minimum_samples=2)
+    metric.side_effect = lambda a, b: (a @ b.T).mean()
+    for name in pipeline.evaluator.metrics:
+        pipeline.evaluator.metrics[name] = metric
+
+    expected = pipeline.evaluate()
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        actual = pipeline.evaluate()
+        assert torch.is_autocast_enabled("cpu")
+
+    assert actual.results == expected.results

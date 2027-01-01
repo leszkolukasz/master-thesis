@@ -18,8 +18,14 @@ class ExtractorConfig:
 
 @dataclass
 class DinoConfig(ExtractorConfig):
-    _target_: str = "src.integrations.plb.extractors.dinov2"
+    _target_: str = "src.integrations.plb.extractors.dino"
     model_name: str = MISSING
+
+
+@dataclass
+class EMDinoConfig(ExtractorConfig):
+    _target_: str = "src.integrations.plb.extractors.em_dino"
+    checkpoint_path: Path | None = None
 
 
 @dataclass
@@ -126,12 +132,6 @@ class EvaluationConfig:
             for extractor, metrics in evaluation.metrics.items():
                 if extractor not in self.extractors:
                     raise ValueError(f"Unknown extractor {extractor} in {name}")
-
-                encoder = self.extractors[extractor]
-                if isinstance(encoder, CEMConfig) and encoder.checkpoint_path is None:
-                    raise ValueError(
-                        f"Set evaluation.extractors.{extractor}.checkpoint_path to use CEM"
-                    )
 
                 for metric in metrics:
                     if metric not in self.metrics:

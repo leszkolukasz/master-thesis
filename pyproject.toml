@@ -10,7 +10,8 @@ dependencies = [
   "numpy>=2",
   "beartype>=0.20",
   "jaxtyping>=0.3",
-  "torch>=2.6",
+  # MONAI 1.6 imports torch.jit.interface, removed in PyTorch 2.16.
+  "torch>=2.6,<2.16",
   "pillow>=13.0.0",
   "pydantic>=2,<3",
   "opencv-python-headless==4.13.0.92",
@@ -22,6 +23,7 @@ dependencies = [
   "mlflow>=3.0",
   "wandb>=0.19",
   "matplotlib>=3.9",
+  "omniem>=0.1.2",
 ]
 
 [dependency-groups]

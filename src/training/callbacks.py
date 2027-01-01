@@ -277,7 +277,7 @@ class EpochMetricsLogger(Callback):
             # Lightning updates the best checkpoint after this hook.
             current = metrics[monitor]
             best = self.best_checkpoint.best_model_score
-            metrics["monitor"] = current
+            metrics["monitor/current"] = current
             select_best = min if self.best_checkpoint.mode == "min" else max
             metrics["monitor/best"] = (
                 select_best(float(best), current) if best is not None else current
@@ -290,7 +290,7 @@ class EpochMetricsLogger(Callback):
             "  ".join(
                 f"{key}={value:.5f}"
                 for key, value in metrics.items()
-                if key in {"monitor", "monitor/best"}
+                if key in {"monitor/current", "monitor/best"}
             ),
         )
 

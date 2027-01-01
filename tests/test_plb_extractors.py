@@ -44,22 +44,35 @@ def check_cached_embeddings(images: torch.Tensor, encoder: nn.Module) -> None:
         torch.testing.assert_close(features.get("real", "encoder"), encoder(images))
 
 
-def test_dinov2(images: torch.Tensor) -> None:
-    from src.integrations.plb.extractors import dinov2
+@pytest.mark.parametrize(
+    "model_name", ["vit_small_patch14_dinov2.lvd142m", "vit_small_patch16_dinov3.lvd1689m"]
+)
+def test_dino(images: torch.Tensor, model_name: str) -> None:
+    from src.integrations.plb.extractors import dino
 
     create_model = timm.create_model
 
     def offline_model(
-        model_name: str, *, pretrained: bool, num_classes: int, img_size: int
+        model_name: str,
+        *,
+        pretrained: bool,
+        num_classes: int,
+        img_size: int,
+        global_pool: str,
     ) -> nn.Module:
         assert pretrained
         torch.manual_seed(42)
         return create_model(
-            model_name, pretrained=False, num_classes=num_classes, img_size=img_size
+            model_name,
+            pretrained=False,
+            num_classes=num_classes,
+            img_size=img_size,
+            global_pool=global_pool,
         )
 
     with patch.object(timm, "create_model", side_effect=offline_model):
-        encoder = dinov2()
+        encoder = dino(model_name=model_name)
+        assert encoder.model.global_pool == "token"
 
     check_cached_embeddings(images, encoder)
     actual = encoder(images)

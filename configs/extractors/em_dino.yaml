@@ -1,0 +1,8 @@
+# @package evaluation.extractors.em_dino
+defaults:
+  - /schema/extractor/em_dino@_here_
+  - _self_
+
+checkpoint_path: null
+image_size: 224
+normalize_features: true

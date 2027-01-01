@@ -1,5 +1,7 @@
 defaults:
   - /extractors/dinov2
+  - /extractors/dinov3
+  - /extractors/em_dino
   - /extractors/cem
   - /metrics/gaussian_mmd
   - /metrics/polynomial_mmd

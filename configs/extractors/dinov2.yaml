@@ -1,6 +1,6 @@
 # @package evaluation.extractors.dino
 defaults:
-  - /schema/extractor/dinov2@_here_
+  - /schema/extractor/dino@_here_
   - _self_
 
 model_name: vit_small_patch14_dinov2.lvd142m
