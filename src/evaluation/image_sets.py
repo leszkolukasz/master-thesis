@@ -1,299 +1,200 @@
-"""Sample evaluation images and create new image sets by transforming them."""
+"""Plan the image sets needed for evaluation and share them across metrics and previews."""
 
-import random
-from collections import defaultdict
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
-from itertools import islice
-from pathlib import Path
-from typing import Literal
-
-import torch
+from typing import Self
 
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
-from external.PLB.uvcgan.metrics.benchmark_data import shuffled_indices
-from src.data.datasets.experimental import (
-    BackgroundDataset,
-    ExperimentalDataset,
-    ExperimentalMetadata,
-)
-from src.data.manifests import (
-    Manifest,
-    load_background_splits,
-    load_experimental_splits,
-    load_synthetic_dataset,
-)
-from src.data.types import CrystalParameters
 from src.evaluation.runner import TranslationRunner
+from src.evaluation.sampling import EvaluationInputs
 from src.evaluation.transforms import apply_transform, validate_transforms
-from src.integrations.plb.transforms import evaluation_transform
-from src.schema import BaseConfig, ExperimentConfig
-from src.schema.image_sets import DerivedImageSetConfig, ImageSetsConfig
+from src.schema.image_sets import Derivation, ImageSetsConfig
+from src.schema.training import PreviewConfig
 from src.utils.progress import track
 from src.utils.seeding import derive_seed
 
 
-@dataclass(frozen=True)
-class EvaluationInputs:
-    """The images selected for evaluation and the SPIRE labels for each source projection."""
-
-    image_sets: dict[str, ImageSet]
-    parameters_by_source: dict[str, CrystalParameters]
-
-
-def sample_tem_records(
-    records: list[ExperimentalMetadata], *, sample_counts: dict[str, int], seed: int
-) -> dict[str, list[ExperimentalMetadata]]:
-    """Sample TEM crops for each named set without sharing source micrographs.
-
-    A set can run out of eligible micrographs even when enough crops remain,
-    because unused crops from a selected micrograph stay out of the other sets.
-    """
-    crops_by_micrograph: dict[str, list[ExperimentalMetadata]] = defaultdict(list)
-    for record in sorted(records, key=lambda crop: crop.filename):
-        crops_by_micrograph[record.raw_png].append(record)
-
-    rng = random.Random(seed)
-    micrographs = sorted(crops_by_micrograph)
-    rng.shuffle(micrographs)
-
-    selections: dict[str, list[ExperimentalMetadata]] = {}
-    for name, requested in sorted(sample_counts.items()):
-        selected: list[ExperimentalMetadata] = []
-        while len(selected) < requested:
-            if not micrographs:
-                raise ValueError(
-                    f"Insufficient disjoint TEM micrographs for {name} ({requested} crops)"
-                )
-
-            crops = crops_by_micrograph[micrographs.pop()]
-            rng.shuffle(crops)
-            selected.extend(crops[: requested - len(selected)])
-
-        selections[name] = selected
-
-    return selections
+def derivation_order(derived: Mapping[str, Derivation], names: set[str]) -> list[str]:
+    """Build sources before their dependents and reject circular dependencies."""
+    selected = derived.keys() & names
+    dependencies = {name: derived[name].input_sets for name in sorted(selected)}
+    return [name for name in TopologicalSorter(dependencies).static_order() if name in selected]
 
 
-def derivation_order(
-    config: ImageSetsConfig, *, translator: TranslationRunner | None = None
-) -> list[str]:
-    """Find the order in which to build image sets so their inputs are ready.
-
-    Reject missing sources, circular dependencies and unsupported translations.
-    """
-    duplicates = config.sampled.keys() & config.derived.keys()
-    if duplicates:
-        raise ValueError(f"Duplicate image set names: {sorted(duplicates)}")
-
-    names = config.sampled.keys() | config.derived.keys()
-    if not config.sampled or any(not name.strip() for name in names):
-        raise ValueError("Expected named image sets and at least one sampled set")
-
-    dependencies: dict[str, list[str]] = {}
-    for name, spec in sorted(config.derived.items()):
-        if spec.source not in names:
-            raise ValueError(f"Unknown source {spec.source} for {name}")
-
-        additional = validate_transforms(spec, name=name, translator=translator)
-        for other in additional:
-            if other not in names:
-                raise ValueError(f"Unknown multiplier {other} for {name}")
-        dependencies[name] = [spec.source, *additional]
-
-    return [
-        name for name in TopologicalSorter(dependencies).static_order() if name in config.derived
-    ]
-
-
-def sample_image_sets(
-    config: ExperimentConfig,
-    *,
-    manifest_directory: Path,
-    split: Literal["validation", "test"],
-    image_sets: ImageSetsConfig,
-) -> EvaluationInputs:
-    """Draw the base image sets and their SPIRE labels from one evaluation split."""
-    if split not in ("validation", "test"):
-        raise ValueError("Expected validation or test split")
-
-    if not (manifest_directory / "metadata.json").is_file():
-        raise FileNotFoundError(f"Missing manifest in {manifest_directory}. Run 'just prepare'.")
-
-    manifest = Manifest.load(manifest_directory)
-    if manifest.min_size_nm != config.preprocessing.image_size_nm:
-        raise ValueError("Field of view differs from the manifest")
-
-    synthetic = sample_synthetic_sets(
-        config, manifest=manifest, split=split, sample_counts=image_sets.counts("synthetic")
-    )
-    experimental = sample_experimental_sets(
-        config,
-        manifest_directory=manifest_directory,
-        split=split,
-        sample_counts=image_sets.counts("experimental"),
-    )
-    backgrounds = sample_background_sets(
-        config,
-        manifest_directory=manifest_directory,
-        split=split,
-        seed=config.evaluation.seed,
-        image_sets=image_sets,
-    )
-    prepared_sets = synthetic.image_sets | experimental | backgrounds
-
-    return EvaluationInputs(
-        image_sets=prepared_sets, parameters_by_source=synthetic.parameters_by_source
-    )
-
-
-def sample_synthetic_sets(
-    config: ExperimentConfig,
-    *,
-    manifest: Manifest,
-    split: Literal["validation", "test"],
-    sample_counts: dict[str, int],
-) -> EvaluationInputs:
-    """Sample distinct SPIRE projections and keep their labels for later comparisons."""
-    prepared_sets: dict[str, ImageSet] = {}
-    parameters: dict[str, CrystalParameters] = {}
-    if not sample_counts:
-        return EvaluationInputs(image_sets={}, parameters_by_source={})
-
-    transform = evaluation_transform(config.preprocessing)
-    synthetic = load_synthetic_dataset(
-        manifest, root=config.dataset.root, split=split, transform=transform
-    )
-    rng = torch.Generator().manual_seed(derive_seed(config.evaluation.seed, split, "synthetic"))
-    indices = iter(shuffled_indices(len(synthetic), sum(sample_counts.values()), rng))
-    for name, n_projections in sorted(sample_counts.items()):
-        projections = [
-            synthetic[index]
-            for index in track(islice(indices, n_projections), name, total=n_projections)
-        ]
-        projection_ids = tuple(sample.sample_id for sample in projections)
-        parameters.update({sample.sample_id: sample.parameters for sample in projections})
-        prepared_sets[name] = ImageSet(
-            images=torch.stack([sample.image for sample in projections]),
-            sample_ids=projection_ids,
-            source_ids=projection_ids,
-            group_ids=projection_ids,
-        )
-
-    return EvaluationInputs(image_sets=prepared_sets, parameters_by_source=parameters)
-
-
-def sample_experimental_sets(
-    config: ExperimentConfig,
-    *,
-    manifest_directory: Path,
-    split: Literal["validation", "test"],
-    sample_counts: dict[str, int],
-) -> dict[str, ImageSet]:
-    """Load TEM crops into named sets that share no source micrographs."""
-    if not sample_counts:
-        return {}
-
-    prepared_sets: dict[str, ImageSet] = {}
-    transform = evaluation_transform(config.preprocessing)
-    records = load_experimental_splits(manifest_directory, config.dataset)[split]
-    tem_selections = sample_tem_records(
-        records,
-        sample_counts=sample_counts,
-        seed=derive_seed(config.evaluation.seed, split, "experimental"),
-    )
-    for name, selection in tem_selections.items():
-        experimental = ExperimentalDataset(
-            directory=config.dataset.root / config.dataset.experimental_images,
-            records=selection,
-            transform=transform,
-        )
-        crop_ids = tuple(record.filename for record in selection)
-        prepared_sets[name] = ImageSet(
-            images=torch.stack(
-                [experimental[i].image for i in track(range(len(experimental)), name)]
-            ),
-            sample_ids=crop_ids,
-            source_ids=crop_ids,
-            group_ids=tuple(record.raw_png for record in selection),
-        )
-
-    return prepared_sets
-
-
-def sample_background_sets(
-    config: BaseConfig,
-    *,
-    seed: int,
-    manifest_directory: Path,
-    split: Literal["validation", "test"],
-    image_sets: ImageSetsConfig,
-) -> dict[str, ImageSet]:
-    """Sample TEM backgrounds for each set. Enable replacement to allow repeated images."""
-    counts = image_sets.counts("backgrounds")
-    if not counts:
-        return {}
-
-    records = load_background_splits(manifest_directory, config.dataset)[split]
-    dataset = BackgroundDataset(
-        directory=config.dataset.root / config.dataset.background_images,
-        records=records,
-        transform=evaluation_transform(config.preprocessing),
-    )
-    rng = random.Random(derive_seed(seed, split, "backgrounds"))
-    remaining = list(range(len(dataset)))
-    rng.shuffle(remaining)
-
-    prepared: dict[str, ImageSet] = {}
-    for name, requested in sorted(counts.items()):
-        if image_sets.sampled[name].replacement:
-            indices = rng.choices(range(len(dataset)), k=requested)
-        else:
-            if requested > len(remaining):
-                raise ValueError(f"Insufficient distinct backgrounds for {name}")
-            indices = remaining[:requested]
-            del remaining[:requested]
-
-        source_ids = tuple(records[index].filename for index in indices)
-        prepared[name] = ImageSet(
-            images=torch.stack([dataset[index].image for index in track(indices, name)]),
-            sample_ids=tuple(f"{name}:{draw}:{source}" for draw, source in enumerate(source_ids)),
-            source_ids=source_ids,
-            group_ids=source_ids,
-        )
-    return prepared
-
-
-def derive_image_sets(
-    fixed: Mapping[str, ImageSet],
-    *,
-    graph: ImageSetsConfig,
-    order: list[str],
-    seed: int,
+def _validate_inputs(
+    config: ImageSetsConfig,
+    derived: dict[str, Derivation],
     translator: TranslationRunner | None,
-) -> dict[str, ImageSet]:
-    """Build the requested image sets from fixed inputs and return only the new sets."""
-    available = dict(fixed)
-    for name in track(order, "Deriving image sets"):
-        spec = graph.derived[name]
-        available[name] = derive_image_set(
-            available[spec.source],
+) -> None:
+    for name, spec in derived.items():
+        validate_transforms(spec, name=name, translator=translator)
+        for source in spec.input_sets:
+            if source not in config.sampled and source not in derived:
+                role = "source" if source == spec.source else "multiplier"
+                raise ValueError(f"Unknown {role} {source} for {name}")
+
+
+@dataclass(frozen=True)
+class ImageSetPlan:
+    """Describe which inputs to sample and which transformations to run for each consumer.
+
+    Metric inputs get their full sample count. Additional preview inputs are
+    drawn afterwards so enabling previews cannot change the metric samples.
+    """
+
+    samples: ImageSetsConfig
+    derived: dict[str, Derivation]
+    metric_order: list[str]
+    preview_order: list[str]
+    model_dependent: set[str]
+    preview_rows: set[str]
+    preview_size: int
+
+    @classmethod
+    def build(
+        cls,
+        config: ImageSetsConfig,
+        *,
+        metric_sets: set[str],
+        preview: PreviewConfig | None = None,
+        translator: TranslationRunner | None = None,
+    ) -> Self:
+        """Resolve only the dependencies reachable from the selected metrics and grids."""
+        derived: dict[str, Derivation] = {}
+
+        rows = {row for grid in preview.grids.values() for row in grid} if preview else set()
+        metric_inputs = config.required_sets(metric_sets, resolved=derived)
+        preview_inputs = config.required_sets(rows, resolved=derived)
+        selected = metric_inputs | preview_inputs
+        sampled = config.sampled.keys() & selected
+        _validate_inputs(config, derived, translator)
+        unknown = selected - sampled - derived.keys()
+        if unknown:
+            raise ValueError(f"Unknown image sets: {sorted(unknown)}")
+        if not selected or any(not name.strip() for name in selected):
+            raise ValueError("Expected named image sets and at least one sampled set")
+
+        preview_size = preview.num_samples if preview else 0
+        samples = {name: config.sampled[name] for name in sorted(sampled & metric_inputs)}
+        for name in sorted(sampled - metric_inputs):
+            spec = config.sampled[name]
+            samples[name] = replace(spec, num_samples=min(spec.num_samples, preview_size))
+
+        metric_order = derivation_order(derived, metric_inputs)
+        preview_order = []
+        if rows:
+            ordered_rows = derivation_order(derived, preview_inputs)
+            preview_order = [name for name in ordered_rows if name not in metric_inputs]
+
+        dependent: set[str] = set()
+        for name in metric_order + preview_order:
+            spec = derived[name]
+            if spec.requires_model or dependent.intersection(spec.input_sets):
+                dependent.add(name)
+
+        return cls(
+            samples=ImageSetsConfig(sampled=samples),
+            derived=derived,
+            metric_order=metric_order,
+            preview_order=preview_order,
+            model_dependent=dependent,
+            preview_rows=rows,
+            preview_size=preview_size,
+        )
+
+
+def _first_samples(samples: ImageSet, count: int) -> ImageSet:
+    return ImageSet(
+        images=samples.images[:count],
+        sample_ids=samples.sample_ids[:count],
+        source_ids=samples.source_ids[:count],
+        group_ids=samples.group_ids[:count],
+    )
+
+
+class ImageSetProvider:
+    """Share fixed images across epochs and translations within one evaluation."""
+
+    def __init__(
+        self,
+        *,
+        plan: ImageSetPlan,
+        inputs: EvaluationInputs,
+        seed: int,
+        translator: TranslationRunner | None,
+    ) -> None:
+        self.plan = plan
+        self.seed = seed
+        self.translator = translator
+        self.parameters_by_source = inputs.parameters_by_source
+        self.fixed = dict(inputs.image_sets)
+        self._temporary: dict[str, ImageSet] | None = None
+
+        # PLB takes a snapshot of fixed inputs when constructing its feature cache.
+        fixed = [name for name in plan.metric_order if name not in plan.model_dependent]
+        self._build(fixed)
+
+    @contextmanager
+    def evaluation(self) -> Generator[Self]:
+        """Keep model outputs until metrics and previews have both used them."""
+        if self._temporary is not None:
+            raise RuntimeError("An evaluation is already active")
+        self._temporary = {}
+        try:
+            yield self
+        finally:
+            self._temporary = None
+
+    def get(self, name: str) -> ImageSet:
+        """Return a named set, creating it from its inputs on first use."""
+        cache = self._temporary if name in self.plan.model_dependent else self.fixed
+        if cache is None:
+            raise RuntimeError("Use model outputs inside an evaluation context")
+        if name in cache:
+            return cache[name]
+
+        spec = self.plan.derived[name]
+        inputs: dict[str, ImageSet] = {}
+        for source in spec.input_sets:
+            samples = self.get(source)
+            # Limit shared inputs once. A preview step can generate multiple draws per input.
+            if name in self.plan.preview_order and source not in self.plan.preview_order:
+                samples = _first_samples(samples, self.plan.preview_size)
+            inputs[source] = samples
+
+        cache[name] = derive_image_set(
+            inputs[spec.source],
             name=name,
             spec=spec,
-            image_sets=available,
-            seed=seed,
-            translator=translator,
+            image_sets=inputs,
+            seed=self.seed,
+            translator=self.translator,
         )
+        return cache[name]
 
-    return {name: available[name] for name in order}
+    def _build(self, names: list[str]) -> dict[str, ImageSet]:
+        if not names:
+            return {}
+        return {name: self.get(name) for name in track(names, "Deriving image sets")}
+
+    def metric_outputs(self) -> dict[str, ImageSet]:
+        """Return the fresh model outputs needed by the PLB feature cache."""
+        dynamic = [name for name in self.plan.metric_order if name in self.plan.model_dependent]
+        return self._build(dynamic)
+
+    def preview_sets(self) -> dict[str, ImageSet]:
+        """Build extra grid rows only on epochs scheduled for previews."""
+        self._build(self.plan.preview_order)
+        return {name: self.get(name) for name in sorted(self.plan.preview_rows)}
 
 
 def derive_image_set(
     parent: ImageSet,
     *,
     name: str,
-    spec: DerivedImageSetConfig,
+    spec: Derivation,
     seed: int,
     image_sets: Mapping[str, ImageSet] | None = None,
     translator: TranslationRunner | None = None,

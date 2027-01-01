@@ -13,10 +13,11 @@ from omegaconf import OmegaConf
 from PIL import Image
 
 from src.evaluation.image_sets import derivation_order
-from src.evaluation.pipeline import load_runner_from_checkpoint
+from src.evaluation.pipeline import load_runner_from_checkpoint, prepare_evaluation
 from src.evaluation.runner import TranslationRunner
 from src.nn.uvcgan import UVCGAN
 from src.schema import TrainConfig, register_configs
+from src.schema.image_sets import DerivedImageSetConfig
 from src.schema.training import InitializationConfig, UVCGANTrainTaskConfig
 from src.scripts.train import run_training
 from src.tracking.protocol import ExperimentTracker
@@ -184,7 +185,15 @@ def training_fixture(tmp_path: Path) -> TrainConfig:
 def test_training_roundtrip(tmp_path: Path) -> None:
     config = replace(training_fixture(tmp_path), validation={}, test={})
     tracker = Mock(spec=ExperimentTracker, run_id="run-1")
-    run_training(config, tracker=tracker, output_dir=tmp_path)
+    with patch("timm.create_model") as load_encoder:
+        run_training(config, tracker=tracker, output_dir=tmp_path)
+
+    # Previews can run without any validation comparisons or feature extractors.
+    load_encoder.assert_not_called()
+    assert [call.kwargs["name"] for call in tracker.log_image.call_args_list] == [
+        f"preview/{name}" for name in config.preview.grids
+    ]
+
     metrics = tracker.log_metrics.call_args.args[0]
     assert all(np.isfinite(value) for value in metrics.values())
     assert {"train/loss/generator", "train/loss/discriminator", "val/loss/cycle"} <= metrics.keys()
@@ -337,7 +346,7 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     test_encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
     with (
         patch("timm.create_model", side_effect=[validation_encoder, test_encoder]) as encoder,
-        patch("src.evaluation.pipeline.derivation_order", wraps=derivation_order) as order,
+        patch("src.evaluation.image_sets.derivation_order", wraps=derivation_order) as order,
         patch.object(validation_encoder, "forward", wraps=validation_encoder.forward) as encode,
         patch.object(
             TranslationRunner, "from_checkpoint", wraps=TranslationRunner.from_checkpoint
@@ -448,3 +457,70 @@ def test_invalid_preview_config() -> None:
         train_config("preview.grids.forward=[missing]")
     with pytest.raises(ValueError, match="positive"):
         train_config("preview.every_n_epochs=0")
+
+
+def test_validation_only_loads_requested_samples(tmp_path: Path) -> None:
+    config = training_fixture(tmp_path)
+    config.evaluation.device = "cpu"
+    sampled = config.evaluation.image_sets.sampled
+    sampled["synthetic"].num_samples = 2
+    sampled["real_reference"].num_samples = 2
+    # The full unused sets would exceed the available validation data.
+    sampled["backgrounds"].replacement = False
+    runner = Mock(spec=TranslationRunner, directions={"forward", "reverse"})
+    encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
+    with patch("timm.create_model", return_value=encoder):
+        metrics_only = prepare_evaluation(
+            config, split="validation", comparisons=config.validation_comparisons, translator=runner
+        )
+        with_preview = prepare_evaluation(
+            config,
+            split="validation",
+            comparisons=config.validation_comparisons,
+            translator=runner,
+            preview=config.preview,
+        )
+
+    fixed = metrics_only.provider.fixed
+    preview = with_preview.provider.fixed
+    assert set(fixed) == {"synthetic", "real_reference"}
+    assert set(preview) == {"synthetic", "real_reference", "real"}
+    assert len(preview["real"].images) == config.preview.num_samples
+    assert set(preview["real"].group_ids).isdisjoint(preview["real_reference"].group_ids)
+    for name in fixed:
+        assert fixed[name].sample_ids == preview[name].sample_ids
+
+
+def test_cache_follows_translation_dependencies(tmp_path: Path) -> None:
+    config = training_fixture(tmp_path)
+    config.evaluation.device = "cpu"
+    graph = config.evaluation.image_sets
+    graph.sampled["synthetic"].num_samples = 2
+    graph.sampled["real_reference"].num_samples = 2
+    graph.derived["noisy"] = DerivedImageSetConfig(
+        source="real_reference", transforms=[{"type": "gaussian_noise", "sigma": 0.1}]
+    )
+    graph.derived["product"] = DerivedImageSetConfig(
+        source="noisy", transforms=[{"type": "multiply", "other": "generated"}]
+    )
+    graph.derived["blurred"] = DerivedImageSetConfig(
+        source="product", transforms=[{"type": "gaussian_blur", "sigma_px": 1.0}]
+    )
+    comparison = replace(config.test["realism"], reference="noisy", candidates=["blurred"])
+    runner = Mock(spec=TranslationRunner, directions={"forward"})
+    runner.translate.side_effect = [torch.zeros(2, 1, 96, 96), torch.ones(2, 1, 96, 96)]
+    encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
+    with (
+        patch("timm.create_model", return_value=encoder),
+        patch.object(encoder, "forward", wraps=encoder.forward) as encode,
+    ):
+        evaluator = prepare_evaluation(
+            config, split="test", comparisons={"noise": comparison}, translator=runner
+        )
+        first = evaluator.evaluate()
+        second = evaluator.evaluate()
+
+    assert first.image_sets["noisy"] is second.image_sets["noisy"]
+    assert not torch.equal(first.image_sets["blurred"].images, second.image_sets["blurred"].images)
+    assert runner.translate.call_count == 2
+    assert encode.call_count == 3  # One fixed reference and two fresh candidates.

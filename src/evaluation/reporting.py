@@ -13,6 +13,7 @@ from torchvision.transforms.functional import to_pil_image
 
 from external.PLB.evaluation.src.plbevaluation.evaluator import EvaluationResult
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
+from src.schema.training import PreviewConfig
 from src.tracking.protocol import ExperimentTracker
 
 
@@ -48,6 +49,19 @@ def preview_grid(
             grid.paste(to_pil_image(image), (left + column * (width + gap), y))
 
     return grid
+
+
+def log_previews(
+    image_sets: Mapping[str, ImageSet],
+    *,
+    preview: PreviewConfig,
+    tracker: ExperimentTracker,
+    step: int,
+) -> None:
+    """Log one labeled image grid per configured view of the current epoch."""
+    for name, rows in preview.grids.items():
+        grid = preview_grid(image_sets, rows=rows, num_samples=preview.num_samples)
+        tracker.log_image(grid, name=f"preview/{name}", step=step)
 
 
 def log_results(

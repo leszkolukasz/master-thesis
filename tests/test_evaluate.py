@@ -12,8 +12,8 @@ from omegaconf import OmegaConf, open_dict
 
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from external.PLB.evaluation.src.plbevaluation.metrics import MMD, GaussianKernel, PolynomialKernel
-from src.evaluation.image_sets import EvaluationInputs
 from src.evaluation.pipeline import build_evaluator
+from src.evaluation.sampling import EvaluationInputs
 from src.schema import EvaluateConfig, register_configs
 from src.schema.evaluation import DinoConfig
 from src.scripts.evaluate import run_evaluation

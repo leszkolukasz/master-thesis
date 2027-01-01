@@ -18,12 +18,12 @@ from rich.progress import Progress
 from torch.optim import Optimizer
 
 from src.evaluation.pipeline import ModelEvaluator, prepare_evaluation
+from src.evaluation.reporting import log_previews
 from src.evaluation.runner import TranslationRunner
 from src.nn.translation import TranslationModel
 from src.schema import TrainConfig
 from src.tasks import Task
 from src.tracking.protocol import ExperimentTracker
-from src.training.previews import ImagePreviews
 from src.utils.seeding import RNGState, capture_rng_state, restore_rng_state, seeded
 
 
@@ -303,9 +303,7 @@ class ValidationMetrics(Callback):
     def __init__(self, *, config: TrainConfig, tracker: ExperimentTracker) -> None:
         self.config = config
         self.tracker = tracker
-        self.evaluation: ModelEvaluator | None = None
-        self.previews: ImagePreviews | None = None
-        self.runner: TranslationRunner | None = None
+        self.evaluator: ModelEvaluator | None = None
 
     def on_validation_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         if trainer.sanity_checking:
@@ -323,38 +321,36 @@ class ValidationMetrics(Callback):
             raise TypeError("Image evaluation requires a translation task")
 
         with seeded(self.config.evaluation.seed):
-            if self.runner is None:
-                self.runner = TranslationRunner(
+            start = perf_counter()
+            if self.evaluator is None:
+                runner = TranslationRunner(
                     model=pl_module.inference_model,
                     batch_size=self.config.evaluation.batch_size,
                     device=str(pl_module.device),
                 )
+                self.evaluator = prepare_evaluation(
+                    self.config,
+                    split="validation",
+                    comparisons=self.config.validation_comparisons,
+                    preview=self.config.preview if self.tracker.run_id is not None else None,
+                    translator=runner,
+                )
 
-            images = {}
-            if self.config.validation:
-                start = perf_counter()
-                if self.evaluation is None:
-                    self.evaluation = prepare_evaluation(
-                        self.config,
-                        split="validation",
-                        comparisons=self.config.validation_comparisons,
-                        translator=self.runner,
+            with self.evaluator.run() as output:
+                if self.config.validation:
+                    scores = output.results
+                    names = {score.evaluation for score in scores}
+                    if len(names) != len(scores) or names != self.config.validation.keys():
+                        raise ValueError("Expected exactly one score per validation entry")
+
+                    metrics = {f"val/{score.evaluation}": score.value for score in scores}
+                    metrics["perf/val_metric_s"] = perf_counter() - start
+                    pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
+
+                if preview:
+                    log_previews(
+                        self.evaluator.provider.preview_sets(),
+                        preview=self.config.preview,
+                        tracker=self.tracker,
+                        step=trainer.current_epoch,
                     )
-
-                output = self.evaluation.evaluate()
-                images = output.image_sets
-                scores = output.results
-                names = {score.evaluation for score in scores}
-                if len(names) != len(scores) or names != self.config.validation.keys():
-                    raise ValueError("Expected exactly one score per validation entry")
-
-                metrics = {f"val/{score.evaluation}": score.value for score in scores}
-                metrics["perf/val_metric_s"] = perf_counter() - start
-                pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
-
-            if preview:
-                if self.previews is None:
-                    self.previews = ImagePreviews(
-                        config=self.config, translator=self.runner, tracker=self.tracker
-                    )
-                self.previews.log(images, step=trainer.current_epoch)

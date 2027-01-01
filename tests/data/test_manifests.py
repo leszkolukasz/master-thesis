@@ -14,7 +14,7 @@ from src.data.manifests import (
     load_experimental_splits,
     save_manifest,
 )
-from src.evaluation.image_sets import sample_background_sets
+from src.evaluation.sampling import sample_background_sets
 from src.schema import PrepareConfig
 from src.schema.image_sets import ImageSetsConfig, SampledImageSetConfig
 from tests.test_prepare import prepare_config

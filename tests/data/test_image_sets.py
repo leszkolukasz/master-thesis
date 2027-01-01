@@ -10,11 +10,13 @@ from omegaconf import OmegaConf
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from external.PLB.regression.src.plbregression import noise
 from src.data.datasets.experimental import ExperimentalMetadata
-from src.evaluation.image_sets import derivation_order, derive_image_set, sample_tem_records
+from src.evaluation.image_sets import ImageSetPlan, ImageSetProvider, derive_image_set
 from src.evaluation.runner import TranslationRunner
+from src.evaluation.sampling import EvaluationInputs, sample_tem_records
 from src.integrations.plb.perturbations import gaussian_blur, gaussian_noise, microscopic_noise
 from src.nn.translation import TranslationModel
 from src.schema.image_sets import DerivedImageSetConfig, ImageSetsConfig
+from src.schema.training import PreviewConfig
 from src.schema.translators import Direction
 from src.utils.typecheck import runtime_check
 from tests.test_evaluate import evaluate_config
@@ -23,6 +25,14 @@ from tests.test_evaluate import evaluate_config
 @pytest.fixture
 def calibration() -> ImageSetsConfig:
     return evaluate_config().evaluation.image_sets
+
+
+def plan_order(
+    config: ImageSetsConfig, *, translator: TranslationRunner | None = None
+) -> list[str]:
+    return ImageSetPlan.build(
+        config, metric_sets=set(config.derived), translator=translator
+    ).metric_order
 
 
 def test_tem_group_sampling() -> None:
@@ -52,21 +62,21 @@ def test_tem_group_sampling() -> None:
 
 def test_validate_dependencies(calibration: ImageSetsConfig) -> None:
     calibration.derived["real_blurred"].source = "real_noisy"
-    order = derivation_order(calibration)
+    order = plan_order(calibration)
     assert set(order) == set(calibration.derived)
     assert order.index("real_noisy") < order.index("real_blurred")
 
     calibration.derived["real_noisy"].source = "real_blurred"
     with pytest.raises(CycleError):
-        derivation_order(calibration)
+        plan_order(calibration)
 
     calibration.derived["real_noisy"].source = "typo"
     with pytest.raises(ValueError, match="typo"):
-        derivation_order(calibration)
+        plan_order(calibration)
 
     calibration.derived["real"] = calibration.derived["real_noisy"]
     with pytest.raises(ValueError, match="Duplicate"):
-        derivation_order(calibration)
+        plan_order(calibration)
 
 
 def test_noise_sweep_and_provenance(calibration: ImageSetsConfig) -> None:
@@ -75,7 +85,7 @@ def test_noise_sweep_and_provenance(calibration: ImageSetsConfig) -> None:
     parent = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=("m", "m"))
     spec = calibration.derived["real_noisy"]
     state = torch.random.get_rng_state()
-    noisy = derive_image_set(parent, name="noisy", spec=spec, seed=7)
+    noisy = derive_image_set(parent, name="noisy", spec=spec.resolve(), seed=7)
     weaker = derive_image_set(
         parent,
         name="weaker",
@@ -83,13 +93,15 @@ def test_noise_sweep_and_provenance(calibration: ImageSetsConfig) -> None:
         spec=DerivedImageSetConfig(
             source=spec.source,
             transforms=[{"type": "gaussian_noise", "sigma": 0.025}],
-        ),
+        ).resolve(),
     )
     torch.testing.assert_close(noisy.images - images, 2 * (weaker.images - images))
     assert torch.equal(state, torch.random.get_rng_state())
     assert (images == 0.5).all()
 
-    blurred = derive_image_set(noisy, name="blur", spec=calibration.derived["real_blurred"], seed=7)
+    blurred = derive_image_set(
+        noisy, name="blur", spec=calibration.derived["real_blurred"].resolve(), seed=7
+    )
     assert blurred.images.std() < noisy.images.std()
     assert blurred.source_ids == parent.source_ids and blurred.group_ids == parent.group_ids
     assert blurred.sample_ids != noisy.sample_ids
@@ -100,7 +112,7 @@ def test_bad_noise_level(sigma: float) -> None:
     with pytest.raises(ValueError, match="sigma"):
         _ = DerivedImageSetConfig(
             source="real", transforms=[{"type": "gaussian_noise", "sigma": sigma}]
-        ).steps
+        ).resolve()
 
 
 def test_perturbations_match_plb() -> None:
@@ -131,9 +143,9 @@ def test_microscopic_noise_is_reproducible(calibration: ImageSetsConfig) -> None
     parent = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=ids)
     spec = calibration.derived["synthetic_microscopic"]
 
-    first = derive_image_set(parent, name="first", spec=spec, seed=7)
-    repeat = derive_image_set(parent, name="repeat", spec=spec, seed=7)
-    another = derive_image_set(parent, name="another", spec=spec, seed=8)
+    first = derive_image_set(parent, name="first", spec=spec.resolve(), seed=7)
+    repeat = derive_image_set(parent, name="repeat", spec=spec.resolve(), seed=7)
+    another = derive_image_set(parent, name="another", spec=spec.resolve(), seed=8)
 
     assert torch.equal(first.images, repeat.images)
     assert not torch.equal(first.images, another.images)
@@ -146,14 +158,14 @@ def test_bad_microscopic_strength(strength: float) -> None:
     with pytest.raises(ValueError, match="strength"):
         _ = DerivedImageSetConfig(
             source="real", transforms=[{"type": "microscopic_noise", "strength": strength}]
-        ).steps
+        ).resolve()
 
 
 def test_reject_mixed_perturbation_parameters() -> None:
     with pytest.raises(ValueError, match="strength"):
         _ = DerivedImageSetConfig(
             source="real", transforms=[{"type": "gaussian_noise", "sigma": 0.1, "strength": 0.5}]
-        ).steps
+        ).resolve()
 
 
 class Inverter(TranslationModel):
@@ -187,17 +199,19 @@ def test_translation_pipeline(calibration: ImageSetsConfig) -> None:
     assert isinstance(spec, DerivedImageSetConfig)
     calibration.derived["generated"] = spec
     translator = TranslationRunner(model=Inverter(), batch_size=2, device="cpu")
-    assert "generated" in derivation_order(calibration, translator=translator)
+    assert "generated" in plan_order(calibration, translator=translator)
 
     images = torch.linspace(0, 1, 128).reshape(2, 1, 8, 8)
     ids = ("a", "b")
     parent = ImageSet(images=images, sample_ids=ids, source_ids=ids, group_ids=("m", "n"))
-    result = derive_image_set(parent, name="generated", spec=spec, seed=7, translator=translator)
+    result = derive_image_set(
+        parent, name="generated", spec=spec.resolve(), seed=7, translator=translator
+    )
     noisy = derive_image_set(
         parent,
         name="noise",
         seed=7,
-        spec=DerivedImageSetConfig(source=spec.source, transforms=spec.transforms[:1]),
+        spec=DerivedImageSetConfig(source=spec.source, transforms=spec.transforms[:1]).resolve(),
     )
     expected = gaussian_blur(1 - noisy.images, sigma_px=1.0)
 
@@ -213,9 +227,9 @@ def test_translation_validation(calibration: ImageSetsConfig) -> None:
         transforms=[{"type": "translate", "direction": "reverse"}],
     )
     with pytest.raises(ValueError, match="Missing translation model"):
-        derivation_order(calibration)
+        plan_order(calibration)
     with pytest.raises(ValueError, match="does not support reverse"):
-        derivation_order(
+        plan_order(
             calibration,
             translator=TranslationRunner(model=Inverter(), batch_size=2, device="cpu"),
         )
@@ -228,7 +242,7 @@ def test_multiply_matches_plb_and_tracks_dependencies(calibration: ImageSetsConf
         source="synthetic", transforms=[{"type": "multiply", "other": "real_noisy"}]
     )
     calibration.derived["product"] = spec
-    order = derivation_order(calibration)
+    order = plan_order(calibration)
     assert order.index("real_noisy") < order.index("product")
 
     def batch(name: str, values: list[float]) -> ImageSet:
@@ -243,7 +257,7 @@ def test_multiply_matches_plb_and_tracks_dependencies(calibration: ImageSetsConf
     parent = batch("synthetic", [0.2, 0.8])
     other = batch("real_noisy", [0.75, 0.5])
     result = derive_image_set(
-        parent, name="product", spec=spec, image_sets={"real_noisy": other}, seed=42
+        parent, name="product", spec=spec.resolve(), image_sets={"real_noisy": other}, seed=42
     )
     expected = ProductDataset(
         synthetic=parent.images,
@@ -256,14 +270,18 @@ def test_multiply_matches_plb_and_tracks_dependencies(calibration: ImageSetsConf
 
     with pytest.raises(ValueError, match="matching batch shapes"):
         derive_image_set(
-            parent, name="product", spec=spec, image_sets={"real_noisy": batch("x", [0.5])}, seed=42
+            parent,
+            name="product",
+            spec=spec.resolve(),
+            image_sets={"real_noisy": batch("x", [0.5])},
+            seed=42,
         )
     spec.transforms[0]["other"] = "product"
     with pytest.raises(CycleError):
-        derivation_order(calibration)
+        plan_order(calibration)
     spec.transforms[0]["other"] = "missing"
     with pytest.raises(ValueError, match="Unknown multiplier"):
-        derivation_order(calibration)
+        plan_order(calibration)
 
 
 class StochasticTranslator(TranslationModel):
@@ -292,7 +310,9 @@ def test_stochastic_draws_share_one_reproducible_stream() -> None:
     parent = ImageSet(images=torch.zeros(2, 1, 4, 4), sample_ids=ids, source_ids=ids, group_ids=ids)
 
     def draw(seed: int) -> ImageSet:
-        return derive_image_set(parent, name="translated", spec=spec, seed=seed, translator=model)
+        return derive_image_set(
+            parent, name="translated", spec=spec.resolve(), seed=seed, translator=model
+        )
 
     state = torch.get_rng_state()
     result = draw(42)
@@ -301,3 +321,58 @@ def test_stochastic_draws_share_one_reproducible_stream() -> None:
     assert torch.equal(result.images, draw(42).images)
     assert not torch.equal(result.images, draw(43).images)
     assert torch.equal(state, torch.get_rng_state())
+
+
+def test_plan_samples_metrics_first_regardless_of_yaml_order(calibration: ImageSetsConfig) -> None:
+    preview = PreviewConfig(every_n_epochs=1, num_samples=1, grids={"tem": ["real_noisy"]})
+    metric_sets = {"synthetic", "real_reference"}
+    calibration.sampled["real"].num_samples = 5
+    plan = ImageSetPlan.build(calibration, metric_sets=metric_sets, preview=preview)
+
+    calibration.sampled = dict(reversed(calibration.sampled.items()))
+    reversed_plan = ImageSetPlan.build(calibration, metric_sets=metric_sets, preview=preview)
+
+    assert list(plan.samples.sampled) == list(reversed_plan.samples.sampled)
+    assert list(plan.samples.sampled) == ["real_reference", "synthetic", "real"]
+    assert plan.samples.sampled["real"].num_samples == 1
+    assert calibration.sampled["real"].num_samples == 5
+    assert plan.preview_order == ["real_noisy"]
+
+
+def test_preview_reuses_translation_until_evaluation_ends(calibration: ImageSetsConfig) -> None:
+    calibration.derived["generated"] = DerivedImageSetConfig(
+        source="real_noisy", transforms=[{"type": "translate", "direction": "forward"}]
+    )
+    calibration.derived["extra"] = DerivedImageSetConfig(
+        source="generated", transforms=[{"type": "multiply", "other": "real_noisy"}]
+    )
+    preview = PreviewConfig(every_n_epochs=1, num_samples=1, grids={"grid": ["generated", "extra"]})
+    runner = TranslationRunner(model=Inverter(), batch_size=2, device="cpu")
+    plan = ImageSetPlan.build(
+        calibration, metric_sets={"generated"}, preview=preview, translator=runner
+    )
+    ids = ("a", "b")
+    real = ImageSet(
+        images=torch.full((2, 1, 8, 8), 0.5), sample_ids=ids, source_ids=ids, group_ids=ids
+    )
+    provider = ImageSetProvider(
+        plan=plan,
+        inputs=EvaluationInputs(image_sets={"real": real}, parameters_by_source={}),
+        seed=7,
+        translator=runner,
+    )
+    noisy = provider.get("real_noisy")
+
+    with pytest.raises(RuntimeError, match="interrupted"), provider.evaluation() as images:
+        generated = images.metric_outputs()["generated"]
+        rows = images.preview_sets()
+        assert set(rows) == {"generated", "extra"}
+        assert rows["generated"] is generated
+        assert len(generated.images) == 2
+        assert rows["extra"].source_ids == ("a",)
+        torch.testing.assert_close(rows["extra"].images, generated.images[:1] * noisy.images[:1])
+        raise RuntimeError("interrupted")
+
+    with provider.evaluation() as images:
+        assert images.get("real_noisy") is noisy
+        assert images.get("generated") is not generated

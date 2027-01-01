@@ -1,6 +1,7 @@
 """Run the same image comparisons during validation, testing and standalone evaluation."""
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal
 
@@ -12,15 +13,12 @@ from external.PLB.evaluation.src.plbevaluation.evaluator import (
 )
 from external.PLB.evaluation.src.plbevaluation.extractors import Extractor, FeatureCache
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
-from src.evaluation.image_sets import (
-    EvaluationInputs,
-    derivation_order,
-    derive_image_sets,
-    sample_image_sets,
-)
+from src.evaluation.image_sets import ImageSetPlan, ImageSetProvider
 from src.evaluation.runner import TranslationRunner
+from src.evaluation.sampling import sample_image_sets
 from src.schema import EvaluateConfig, ExperimentConfig
 from src.schema.evaluation import EvaluationConfig, TwoSampleEvaluationConfig
+from src.schema.training import PreviewConfig
 from src.training.checkpoints import load_translation_model
 from src.utils.device import resolve_device
 from src.utils.hydra import typed_instantiate
@@ -98,48 +96,35 @@ class EvaluationOutput:
 
 
 class ModelEvaluator:
-    """Compare image sets using the current model and a fixed sample of input images.
-
-    Reuse this evaluator across epochs to keep the inputs and their embeddings
-    fixed while scoring fresh translations.
-    """
+    """Compare the current model against the same reference images across epochs."""
 
     def __init__(
         self,
         config: EvaluationConfig,
         *,
         comparisons: dict[str, TwoSampleEvaluationConfig],
-        inputs: EvaluationInputs,
-        seed: int,
-        translator: TranslationRunner | None,
+        provider: ImageSetProvider,
     ) -> None:
-        # Preview-only translations should never run over the full metric batches.
-        requested = {
-            name for spec in comparisons.values() for name in (spec.reference, *spec.candidates)
-        }
-        self.graph = config.image_sets.select(requested)
-        self.order = derivation_order(self.graph, translator=translator)
-        self.seed = seed
-        self.inputs = inputs
-        self.evaluator = build_evaluator(config, comparisons)
-        self.translator = translator
-        self.cache = build_feature_cache(config, comparisons, inputs.image_sets)
+        self.provider = provider
+        self.evaluator = build_evaluator(config, comparisons) if comparisons else None
+        self.cache = build_feature_cache(config, comparisons, provider.fixed)
+
+    @contextmanager
+    def run(self) -> Generator[EvaluationOutput]:
+        """Compute scores and keep the same translations available for optional previews."""
+        with self.provider.evaluation() as images:
+            outputs = images.metric_outputs()
+            results: list[EvaluationResult] = []
+            if self.evaluator is not None:
+                with self.cache.evaluation(outputs) as features:
+                    results = self.evaluator.evaluate(features)
+
+            yield EvaluationOutput(results=results, image_sets=images.fixed | outputs)
 
     def evaluate(self) -> EvaluationOutput:
-        # Needs to be rederived as model's weights have changed.
-        """Run the comparisons and return the scores together with the images used."""
-        derived = derive_image_sets(
-            self.inputs.image_sets,
-            graph=self.graph,
-            order=self.order,
-            seed=self.seed,
-            translator=self.translator,
-        )
-
-        with self.cache.evaluation(derived) as features:
-            results = self.evaluator.evaluate(features)
-
-        return EvaluationOutput(results=results, image_sets=self.inputs.image_sets | derived)
+        """Run a single evaluation and return the scores and images used."""
+        with self.run() as output:
+            return output
 
 
 def prepare_evaluation(
@@ -148,18 +133,25 @@ def prepare_evaluation(
     split: Literal["validation", "test"],
     comparisons: dict[str, TwoSampleEvaluationConfig],
     translator: TranslationRunner | None = None,
+    preview: PreviewConfig | None = None,
 ) -> ModelEvaluator:
     """Sample a dataset split and prepare an evaluator for the requested comparisons."""
+    requested = {
+        name for spec in comparisons.values() for name in (spec.reference, *spec.candidates)
+    }
+    plan = ImageSetPlan.build(
+        config.evaluation.image_sets, metric_sets=requested, preview=preview, translator=translator
+    )
     inputs = sample_image_sets(
         config,
         manifest_directory=config.manifest_directory,
         split=split,
-        image_sets=config.evaluation.image_sets,
+        image_sets=plan.samples,
     )
-    return ModelEvaluator(
-        config=config.evaluation,
-        comparisons=comparisons,
+    provider = ImageSetProvider(
+        plan=plan,
         inputs=inputs,
         seed=derive_seed(config.evaluation.seed, split, "transforms"),
         translator=translator,
     )
+    return ModelEvaluator(config=config.evaluation, comparisons=comparisons, provider=provider)

@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from src.data.unpaired import UnpairedDataModule
-from src.evaluation.image_sets import sample_image_sets
+from src.evaluation.sampling import sample_image_sets
 from src.scripts.train import run_training
 from src.utils.seeding import capture_rng_state, derive_seed, restore_rng_state, seeded
 from tests.test_train import training_fixture

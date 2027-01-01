@@ -9,7 +9,7 @@ from torch import Tensor
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from src.evaluation.runner import TranslationRunner
 from src.schema.image_sets import (
-    DerivedImageSetConfig,
+    Derivation,
     MultiplyConfig,
     PerturbationConfig,
     Transform,
@@ -39,25 +39,15 @@ def _resolve_translator(
 
 
 def validate_transforms(
-    spec: DerivedImageSetConfig, *, name: str, translator: TranslationRunner | None
-) -> list[str]:
-    """Check that the transforms can run and list any extra image sets they need."""
-    dependencies: list[str] = []
-    if not spec.transforms:
+    spec: Derivation, *, name: str, translator: TranslationRunner | None
+) -> None:
+    """Check that the model supports every requested translation direction."""
+    if not spec.steps:
         raise ValueError(f"Missing transforms for {name}")
 
     for step in spec.steps:
-        match step:
-            case TranslateConfig():
-                _resolve_translator(step, translator, name=name)
-            case MultiplyConfig():
-                dependencies.append(step.other)
-            case PerturbationConfig():
-                continue
-            case _:
-                assert_never(step)
-
-    return dependencies
+        if isinstance(step, TranslateConfig):
+            _resolve_translator(step, translator, name=name)
 
 
 @runtime_check

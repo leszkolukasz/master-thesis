@@ -126,7 +126,7 @@ Both use the validation split. You can set their sample limits independently.
    on fixed inputs. `evaluation.num_samples` controls the shared sample count.
 3. [EpochMetricsLogger](../src/training/callbacks.py) sends Lightning's `callback_metrics` to the tracker.
 
-[Image previews](../src/training/previews.py) show the same inputs across epochs.
+[Image previews](../src/evaluation/reporting.py) show the same inputs across epochs.
 Each entry in `preview.grids` lists the rows in display order.
 For example, `[synthetic, generated, reconstructed]` shows the input, translation and round trip.
 
@@ -151,7 +151,7 @@ Since the projections and TEM images are unpaired, we compare their distribution
 
 ### Image sets
 
-An *image set* is a named collection of images used in a comparison.
+An *image set* is a named collection of images used in a comparison or preview.
 We can reuse the same images across metrics or transform them to create another set.
 
 - A **sampled set** draws images from one dataset split.
@@ -186,7 +186,7 @@ evaluation:
 ```
 
 `real_reference` and `real` request the same number of crops from the same TEM split.
-The [sampler](../src/evaluation/image_sets.py) assigns each source micrograph to at most
+The [sampler](../src/evaluation/sampling.py) assigns each source micrograph to at most
 one set, so the two samples share no micrographs.
 
 `synthetic` contains SPIRE projections. The forward generator translates those same
@@ -245,8 +245,17 @@ synthetic ── forward ──► generated ──► DINOv2 ──┐
 real_reference ──────────────────────► DINOv2 ──┘
 ```
 
-The evaluator reuses the reference embeddings across epochs. It recomputes the translations
-and their embeddings as the model changes.
+[ImageSetPlan](../src/evaluation/image_sets.py) works backwards from the comparisons and
+preview rows to find which sets to load or build. The sampler draws metric inputs first.
+Adding a preview leaves those samples unchanged.
+
+[ImageSetProvider](../src/evaluation/image_sets.py) keeps the sampled images and any
+transformations that do not depend on the model. In this example, each epoch produces
+a fresh `generated` set. The metric and preview share that translation. If the preview
+also shows a reconstruction, only the displayed examples need a reverse pass.
+
+The evaluator reuses the reference embeddings across epochs and recomputes the
+embeddings of `generated` each time.
 
 To select the checkpoint with the lowest score in this example, set
 `train.monitor=val/dino_mmd train.mode=min`.
