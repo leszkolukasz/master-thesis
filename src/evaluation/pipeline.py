@@ -127,7 +127,7 @@ class ModelEvaluator:
             return output
 
 
-def prepare_evaluation(
+def prepare_evaluator(
     config: ExperimentConfig,
     *,
     split: Literal["validation", "test"],
@@ -136,11 +136,14 @@ def prepare_evaluation(
     preview: PreviewConfig | None = None,
 ) -> ModelEvaluator:
     """Sample a dataset split and prepare an evaluator for the requested comparisons."""
-    requested = {
+    requested_image_sets = {
         name for spec in comparisons.values() for name in (spec.reference, *spec.candidates)
     }
     plan = ImageSetPlan.build(
-        config.evaluation.image_sets, metric_sets=requested, preview=preview, translator=translator
+        config.evaluation.image_sets,
+        metric_sets=requested_image_sets,
+        preview=preview,
+        translator=translator,
     )
     inputs = sample_image_sets(
         config,

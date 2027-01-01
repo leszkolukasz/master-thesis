@@ -12,7 +12,7 @@ from omegaconf import DictConfig
 from torch import nn
 
 from src.data.unpaired import UnpairedDataModule
-from src.evaluation.pipeline import prepare_evaluation
+from src.evaluation.pipeline import prepare_evaluator
 from src.evaluation.reporting import log_results
 from src.evaluation.runner import TranslationRunner
 from src.schema import TrainConfig, register_configs
@@ -58,12 +58,12 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
 
     manifest_digest = log_run_metadata(config, tracker=tracker)
 
-    with seeded(derive_seed(config.train.seed, "model")):
+    with seeded(derive_seed(config.train.seed, "model_initialization")):
         model = typed_instantiate[nn.Module](config.model)
 
     initialize_weights_from_donor(model, config.initialization)
 
-    with seeded(derive_seed(config.train.seed, "task")):
+    with seeded(derive_seed(config.train.seed, "task_initialization")):
         task = typed_instantiate[Task](config.task, model=model)
 
     # TODO: Decide which PLB validation constraints should govern checkpoint selection.
@@ -92,7 +92,9 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
             best_chkpt_callback,
             latest_chkpt_callback,
         ]
-        if config.validation or (config.preview.grids and tracker.run_id is not None):
+
+        enable_image_preview = config.preview.grids and tracker.run_id is not None
+        if config.validation or enable_image_preview:
             callbacks.append(ValidationMetrics(config=config, tracker=tracker))
 
         trainer = Trainer(
@@ -109,23 +111,21 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
             enable_progress_bar=False,
             enable_model_summary=False,
             num_sanity_val_steps=0,
-            reload_dataloaders_every_n_epochs=1,  # Refresh sampling and augmentation streams.
             callbacks=callbacks,
         )
-        trainable = sum(param.numel() for param in task.parameters() if param.requires_grad)
+        trainable_params = sum(param.numel() for param in task.parameters() if param.requires_grad)
         logger.info(
             "{} | {} | {} | {:.2f}M trainable parameters",
             type(model).__name__,
             trainer.strategy.root_device,
             config.train.precision,
-            trainable / 1e6,
+            trainable_params / 1e6,
         )
         trainer.fit(task, datamodule=data, ckpt_path=config.train.resume_from)
 
     if best_chkpt_callback.best_model_path:
         logger.info("Best checkpoint {}", best_chkpt_callback.best_model_path)
-        if tracker.run_id is not None:
-            tracker.log_artifact(best_chkpt_callback.best_model_path)
+        tracker.log_artifact(best_chkpt_callback.best_model_path)
 
     if config.test:
         if not best_chkpt_callback.best_model_path:
@@ -139,10 +139,10 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
                 device=resolve_device(config.evaluation.device),
                 batch_size=config.evaluation.batch_size,
             )
-            evaluation = prepare_evaluation(
+            evaluator = prepare_evaluator(
                 config, split="test", comparisons=config.test, translator=runner
             )
-            results = evaluation.evaluate().results
+            results = evaluator.evaluate().results
             log_results(results, tracker=tracker, artifacts_dir=output_dir / "artifacts")
 
 

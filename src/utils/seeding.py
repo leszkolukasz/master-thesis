@@ -12,7 +12,10 @@ import torch
 
 
 def derive_seed(seed: int, *keys: str | int) -> int:
-    """Create a repeatable seed for a specific operation, independent of call order."""
+    """Create a repeatable seed for a specific operation, independent of call order.
+
+    Changing the names or order of keys changes the random draws for the same seed.
+    """
     encoded = json.dumps([seed, *keys], separators=(",", ":")).encode()
     return int.from_bytes(hashlib.sha256(encoded).digest()[:8], "big")
 

@@ -141,7 +141,9 @@ def sample_synthetic_sets(
     synthetic = load_synthetic_dataset(
         manifest, root=config.dataset.root, split=split, transform=transform
     )
-    rng = torch.Generator().manual_seed(derive_seed(config.evaluation.seed, split, "synthetic"))
+    rng = torch.Generator().manual_seed(
+        derive_seed(config.evaluation.seed, split, "sampling", "synthetic")
+    )
     indices = iter(shuffled_indices(len(synthetic), sum(sample_counts.values()), rng))
     for name, n_projections in sample_counts.items():
         projections = [
@@ -178,7 +180,7 @@ def sample_experimental_sets(
         records,
         sample_counts=sample_counts,
         order=list(sample_counts),
-        seed=derive_seed(config.evaluation.seed, split, "experimental"),
+        seed=derive_seed(config.evaluation.seed, split, "sampling", "experimental"),
     )
     for name, selection in tem_selections.items():
         experimental = ExperimentalDataset(
@@ -218,7 +220,7 @@ def sample_background_sets(
         records=records,
         transform=evaluation_transform(config.preprocessing),
     )
-    rng = random.Random(derive_seed(seed, split, "backgrounds"))
+    rng = random.Random(derive_seed(seed, split, "sampling", "backgrounds"))
     remaining = list(range(len(dataset)))
     rng.shuffle(remaining)
 

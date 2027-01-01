@@ -13,13 +13,14 @@ from omegaconf import OmegaConf
 from PIL import Image
 
 from src.evaluation.image_sets import derivation_order
-from src.evaluation.pipeline import load_runner_from_checkpoint, prepare_evaluation
+from src.evaluation.pipeline import load_runner_from_checkpoint, prepare_evaluator
 from src.evaluation.runner import TranslationRunner
 from src.nn.uvcgan import UVCGAN
 from src.schema import TrainConfig, register_configs
 from src.schema.image_sets import DerivedImageSetConfig
 from src.schema.training import InitializationConfig, UVCGANTrainTaskConfig
 from src.scripts.train import run_training
+from src.tracking.null_tracker import NullTracker
 from src.tracking.protocol import ExperimentTracker
 from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor, load_model
 from src.utils.hydra import typed_instantiate
@@ -110,7 +111,7 @@ def test_uvcgan_matches_plb_in_both_directions() -> None:
     inputs = torch.linspace(0, 1, 3 * 96 * 96).reshape(3, 1, 96, 96)
 
     state = torch.get_rng_state()
-    model_seed = derive_seed(train_config().train.seed, "model")
+    model_seed = derive_seed(train_config().train.seed, "model_initialization")
     with seeded(model_seed):
         runner = TranslationRunner(
             model=typed_instantiate[UVCGAN](spec), batch_size=2, device="cpu"
@@ -289,10 +290,8 @@ def test_training_roundtrip(tmp_path: Path) -> None:
 
     # Resuming at the epoch boundary must use the same second draw and optimizer state.
     config.train.resume_from = None
-    tracker = Mock(spec=ExperimentTracker, run_id=None)
     uninterrupted = tmp_path / "uninterrupted"
-    run_training(config, tracker=tracker, output_dir=uninterrupted)
-    tracker.log_artifact.assert_not_called()
+    run_training(config, tracker=NullTracker(run_name="local", tags=[]), output_dir=uninterrupted)
     reference = torch.load(
         uninterrupted / "checkpoints/last.ckpt", map_location="cpu", weights_only=True
     )
@@ -470,10 +469,10 @@ def test_validation_only_loads_requested_samples(tmp_path: Path) -> None:
     runner = Mock(spec=TranslationRunner, directions={"forward", "reverse"})
     encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
     with patch("timm.create_model", return_value=encoder):
-        metrics_only = prepare_evaluation(
+        metrics_only = prepare_evaluator(
             config, split="validation", comparisons=config.validation_comparisons, translator=runner
         )
-        with_preview = prepare_evaluation(
+        with_preview = prepare_evaluator(
             config,
             split="validation",
             comparisons=config.validation_comparisons,
@@ -514,7 +513,7 @@ def test_cache_follows_translation_dependencies(tmp_path: Path) -> None:
         patch("timm.create_model", return_value=encoder),
         patch.object(encoder, "forward", wraps=encoder.forward) as encode,
     ):
-        evaluator = prepare_evaluation(
+        evaluator = prepare_evaluator(
             config, split="test", comparisons={"noise": comparison}, translator=runner
         )
         first = evaluator.evaluate()

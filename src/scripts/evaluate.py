@@ -8,7 +8,7 @@ from loguru import logger
 from omegaconf import DictConfig
 
 from external.PLB.evaluation.src.plbevaluation.evaluator import EvaluationResult
-from src.evaluation.pipeline import load_runner_from_checkpoint, prepare_evaluation
+from src.evaluation.pipeline import load_runner_from_checkpoint, prepare_evaluator
 from src.evaluation.reporting import log_results, preview_grid
 from src.schema import EvaluateConfig, register_configs
 from src.tracking.metadata import configure_tracker_group, log_run_metadata
@@ -52,7 +52,7 @@ def run_evaluation(
 
     with log_step("Preparing evaluation inputs"):
         translator = load_runner_from_checkpoint(config)
-        evaluation = prepare_evaluation(
+        evaluator = prepare_evaluator(
             config,
             split=config.split,
             comparisons=config.comparisons,
@@ -60,7 +60,7 @@ def run_evaluation(
         )
 
     with log_step("Computing evaluation metrics"):
-        output = evaluation.evaluate()
+        output = evaluator.evaluate()
         for name, samples in output.image_sets.items():
             logger.info("{} contains {} images", name, len(samples.images))
 

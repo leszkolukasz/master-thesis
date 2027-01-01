@@ -21,7 +21,7 @@ def test_rng_isolation_and_replay() -> None:
 
     assert derive_seed(42, "epoch", 1) != derive_seed(43, "epoch", 0)
     assert derive_seed(42, "epoch", 1) == derive_seed(42, "epoch", 1)
-    assert derive_seed(42, "synthetic") != derive_seed(42, "experimental")
+    assert derive_seed(42, "sampling", "synthetic") != derive_seed(42, "sampling", "experimental")
 
     state = capture_rng_state()
     expected = draw()
@@ -35,7 +35,8 @@ def test_rng_isolation_and_replay() -> None:
 def test_data_streams(tmp_path: Path) -> None:
     config = training_fixture(tmp_path)
     data = UnpairedDataModule(config)
-    data.trainer = Mock(current_epoch=0)
+    data.trainer = Mock()
+    data.trainer.fit_loop.epoch_progress.current.processed = 0
 
     def images(*, training: bool = True) -> torch.Tensor:
         loader = data.train_dataloader() if training else data.val_dataloader()
@@ -50,7 +51,7 @@ def test_data_streams(tmp_path: Path) -> None:
 
     config.evaluation.seed += 1
     assert torch.equal(reference, images())
-    data.trainer.current_epoch = 1
+    data.trainer.fit_loop.epoch_progress.current.processed = 1
     assert not torch.equal(reference, images())
 
     config.evaluation.num_samples = 2

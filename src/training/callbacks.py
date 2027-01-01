@@ -17,7 +17,7 @@ from loguru import logger
 from rich.progress import Progress
 from torch.optim import Optimizer
 
-from src.evaluation.pipeline import ModelEvaluator, prepare_evaluation
+from src.evaluation.pipeline import ModelEvaluator, prepare_evaluator
 from src.evaluation.reporting import log_previews
 from src.evaluation.runner import TranslationRunner
 from src.nn.translation import TranslationModel
@@ -328,7 +328,7 @@ class ValidationMetrics(Callback):
                     batch_size=self.config.evaluation.batch_size,
                     device=str(pl_module.device),
                 )
-                self.evaluator = prepare_evaluation(
+                self.evaluator = prepare_evaluator(
                     self.config,
                     split="validation",
                     comparisons=self.config.validation_comparisons,

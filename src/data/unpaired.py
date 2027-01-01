@@ -1,12 +1,14 @@
 """Independently shuffled SPIRE projections and TEM crops."""
 
+from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import torch
 from jaxtyping import Float32
 from lightning.pytorch import LightningDataModule
 from torch import Tensor
-from torch.utils.data import DataLoader, Dataset, RandomSampler
+from torch.utils.data import DataLoader, Dataset, RandomSampler, Sampler
 
 from src.data.datasets.experimental import ExperimentalDataset
 from src.data.datasets.synthetic import SyntheticDataset
@@ -28,49 +30,76 @@ class UnpairedBatch(NamedTuple):
     experimental: Float32[Tensor, "batch 1 h w"]
 
 
+@dataclass(frozen=True)
+class UnpairedIndex:
+    """Identify two independent images and the crop to draw from each."""
+
+    synthetic: int
+    experimental: int
+    synthetic_seed: int
+    experimental_seed: int
+
+
 class UnpairedImages(Dataset[UnpairedBatch]):
-    """Draw synthetic and experimental images independently for unpaired training.
+    """Load the SPIRE projection and TEM crop selected by the sampler."""
 
-    Images at the same index do not represent the same specimen.
-    """
-
-    def __init__(
-        self,
-        *,
-        synthetic: SyntheticDataset,
-        experimental: ExperimentalDataset,
-        n_images: int,
-        seed: int,
-    ) -> None:
+    def __init__(self, *, synthetic: SyntheticDataset, experimental: ExperimentalDataset) -> None:
         self.synthetic = synthetic
         self.experimental = experimental
-        self.seed = seed
-
-        synthetic_rng = torch.Generator().manual_seed(derive_seed(seed, "sampling", "synthetic"))
-        experimental_rng = torch.Generator().manual_seed(
-            derive_seed(seed, "sampling", "experimental")
-        )
-        self.synthetic_indices = list(
-            RandomSampler(synthetic, num_samples=n_images, generator=synthetic_rng)
-        )
-        self.experimental_indices = list(
-            RandomSampler(experimental, num_samples=n_images, generator=experimental_rng)
-        )
 
     def __len__(self) -> int:
-        return len(self.synthetic_indices)
+        return min(len(self.synthetic), len(self.experimental))
 
-    def __getitem__(self, index: int) -> UnpairedBatch:
+    def __getitem__(self, index: UnpairedIndex) -> UnpairedBatch:
         return UnpairedBatch(
             synthetic=self.synthetic.sample(
-                self.synthetic_indices[index],
-                augmentation_seed=derive_seed(self.seed, "crop", "synthetic", index),
+                index.synthetic, augmentation_seed=index.synthetic_seed
             ).image,
             experimental=self.experimental.sample(
-                self.experimental_indices[index],
-                augmentation_seed=derive_seed(self.seed, "crop", "experimental", index),
+                index.experimental, augmentation_seed=index.experimental_seed
             ).image,
         )
+
+
+class UnpairedSampler(Sampler[UnpairedIndex]):
+    """Shuffle each domain independently and select crops in the main process.
+
+    Lightning supplies the training epoch. Validation keeps the same seed on every pass.
+    """
+
+    def __init__(self, *, dataset: UnpairedImages, seed: int, training: bool, epoch: int) -> None:
+        self.dataset = dataset
+        self.seed = seed
+        self.training = training
+        self.epoch = epoch
+
+    def __len__(self) -> int:
+        return len(self.dataset)
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def __iter__(self) -> Iterator[UnpairedIndex]:
+        seed = derive_seed(self.seed, "epoch", self.epoch) if self.training else self.seed
+
+        synthetic = RandomSampler(
+            self.dataset.synthetic,
+            num_samples=len(self),
+            generator=torch.Generator().manual_seed(derive_seed(seed, "sampling", "synthetic")),
+        )
+        experimental = RandomSampler(
+            self.dataset.experimental,
+            num_samples=len(self),
+            generator=torch.Generator().manual_seed(derive_seed(seed, "sampling", "experimental")),
+        )
+
+        for position, (projection, crop) in enumerate(zip(synthetic, experimental, strict=True)):
+            yield UnpairedIndex(
+                synthetic=projection,
+                experimental=crop,
+                synthetic_seed=derive_seed(seed, "augmentation", "synthetic", position),
+                experimental_seed=derive_seed(seed, "augmentation", "experimental", position),
+            )
 
 
 class UnpairedDataModule(LightningDataModule):
@@ -90,7 +119,7 @@ class UnpairedDataModule(LightningDataModule):
 
         self.experimental_splits = load_experimental_splits(directory, config.dataset)
 
-    def _loader(self, *, training: bool, seed: int) -> DataLoader:
+    def _loader(self, *, training: bool, seed: int, epoch: int = 0) -> DataLoader:
         config = self.config
         split: Split = "train" if training else "validation"
         preprocessing = config.preprocessing
@@ -110,24 +139,28 @@ class UnpairedDataModule(LightningDataModule):
             ),
         )
 
-        n_images = min(len(synthetic), len(experimental))
-        dataset = UnpairedImages(
-            synthetic=synthetic, experimental=experimental, n_images=n_images, seed=seed
-        )
+        dataset = UnpairedImages(synthetic=synthetic, experimental=experimental)
+        sampler = UnpairedSampler(dataset=dataset, seed=seed, training=training, epoch=epoch)
+
         return DataLoader(
             dataset,
+            sampler=sampler,
+            persistent_workers=config.train.num_workers > 0,
             batch_size=config.train.batch_size,
             num_workers=config.train.num_workers,
-            generator=torch.Generator().manual_seed(derive_seed(seed, "workers")),
+            generator=torch.Generator().manual_seed(derive_seed(seed, "dataloader_workers")),
         )
 
     def train_dataloader(self) -> DataLoader:
         if self.trainer is None:
             raise RuntimeError("Training requires an attached Trainer")
 
-        seed = derive_seed(self.config.train.seed, "epoch", self.trainer.current_epoch)
-        return self._loader(training=True, seed=seed)
+        # Lightning prefetches before updating current_epoch on resume. Use the same
+        # counter that the fit loop passes to sampler.set_epoch.
+        progress = self.trainer.fit_loop.epoch_progress.current
+        epoch: int = getattr(progress, "processed", self.trainer.current_epoch)
+        return self._loader(training=True, seed=self.config.train.seed, epoch=epoch)
 
     def val_dataloader(self) -> DataLoader:
-        seed = derive_seed(self.config.evaluation.seed, "validation", "cycle")
+        seed = derive_seed(self.config.evaluation.seed, "validation", "loss")
         return self._loader(training=False, seed=seed)
