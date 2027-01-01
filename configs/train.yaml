@@ -26,7 +26,8 @@ train:
   limit_train_batches: 1.0
   limit_val_batches: 1.0
   fast_dev_run: false
-  monitor: validation/cycle
+  monitor: val/loss/cycle
+  mode: min
   resume_from: null
 
 evaluation:

@@ -39,6 +39,7 @@ class TrainingConfig:
     fast_dev_run: bool | int = MISSING
     accumulate_grad_batches: int = MISSING
     monitor: str = MISSING
+    mode: Literal["min", "max"] = MISSING
     resume_from: Path | None = None
 
     def __post_init__(self) -> None:

@@ -20,4 +20,5 @@ train:
   batch_size: 8
   limit_train_batches: 100
   limit_val_batches: 8
-  monitor: validation/cycle
+  monitor: val/loss/cycle
+  mode: min

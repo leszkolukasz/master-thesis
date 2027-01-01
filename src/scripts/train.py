@@ -19,7 +19,13 @@ from src.schema import TrainConfig, register_configs
 from src.tasks import Task
 from src.tracking.metadata import configure_tracker_group, log_run_metadata
 from src.tracking.protocol import ExperimentTracker, RunStatus
-from src.training.callbacks import BatchProgress, TrainingRun, ValidationMetrics
+from src.training.callbacks import (
+    BatchProgress,
+    OptimizationMetrics,
+    PerformanceMetrics,
+    TrainingRun,
+    ValidationMetrics,
+)
 from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor
 from src.utils import configure_runtime_typecheck, log_step, setup_logging
 from src.utils.device import resolve_device
@@ -59,7 +65,7 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
         dirpath=chkpt_directory,
         filename="best",
         monitor=config.train.monitor,
-        mode="min",
+        mode=config.train.mode,
         enable_version_counter=False,
     )
 
@@ -73,6 +79,8 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
     with log_step("Training", spinner=False), progress_session() as progress:
         callbacks: list[Callback] = [
             BatchProgress(progress),
+            OptimizationMetrics(),
+            PerformanceMetrics(),
             TrainingRun(config=config, tracker=tracker, manifest_digest=digest),
             best_chkpt_callback,
             latest_chkpt_callback,

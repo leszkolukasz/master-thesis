@@ -17,7 +17,7 @@ from src.evaluation.pipeline import load_runner_from_checkpoint
 from src.evaluation.runner import TranslationRunner
 from src.nn.uvcgan import UVCGAN
 from src.schema import TrainConfig, register_configs
-from src.schema.training import InitializationConfig
+from src.schema.training import InitializationConfig, UVCGANTrainTaskConfig
 from src.scripts.train import run_training
 from src.tracking.protocol import ExperimentTracker
 from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor, load_model
@@ -68,6 +68,7 @@ def test_task_selects_overridable_model() -> None:
 
 def test_trainer_options_from_config() -> None:
     config = train_config(
+        "train.mode=max",
         "train.precision=16-mixed",
         "train.deterministic=warn",
         "train.limit_train_batches=2",
@@ -75,6 +76,7 @@ def test_trainer_options_from_config() -> None:
         "train.fast_dev_run=3",
         "train.accumulate_grad_batches=2",
     )
+    assert config.train.mode == "max"
     assert config.train.precision == "16-mixed"
     assert config.train.deterministic == "warn"
     assert config.train.limit_train_batches == 2
@@ -184,7 +186,29 @@ def test_training_roundtrip(tmp_path: Path) -> None:
     run_training(config, tracker=tracker, output_dir=tmp_path)
     metrics = tracker.log_metrics.call_args.args[0]
     assert all(np.isfinite(value) for value in metrics.values())
-    assert {"train/generator", "train/discriminator", "validation/cycle"} <= metrics.keys()
+    assert {"train/loss/generator", "train/loss/discriminator", "val/loss/cycle"} <= metrics.keys()
+
+    assert metrics["monitor"] == metrics["monitor/best"] == metrics["val/loss/cycle"]
+    assert metrics["train/loss/discriminator"] == pytest.approx(
+        metrics["train/loss/discriminator_real"] + metrics["train/loss/discriminator_fake"]
+    )
+    assert isinstance(config.task, UVCGANTrainTaskConfig)
+    assert metrics["train/loss/generator"] == pytest.approx(
+        metrics["train/loss/adversarial"]
+        + config.task.cycle_weight * metrics["train/loss/cycle"]
+        + config.task.identity_weight * metrics["train/loss/identity"]
+    )
+    for name in ("generator", "discriminator"):
+        assert metrics[f"optim/grad_norm/{name}"] > 0
+    assert metrics["optim/lr/generator"] == pytest.approx(config.task.generator_optimizer.lr)
+    assert metrics["optim/lr/discriminator"] == pytest.approx(
+        config.task.discriminator_optimizer.lr
+    )
+    assert 0 <= metrics["perf/io_bound_ratio"] <= 1
+    for phase in ("train", "val"):
+        seconds = metrics[f"perf/{phase}_data_s"] + metrics[f"perf/{phase}_step_s"]
+        assert metrics[f"perf/{phase}_samples_per_s"] * seconds == pytest.approx(2)
+    assert "perf/max_vram_mb" not in metrics
 
     directory = config.storage.checkpoints / "run-1"
     best = directory / "best.ckpt"
@@ -244,6 +268,11 @@ def test_training_roundtrip(tmp_path: Path) -> None:
     run_training(config, tracker=tracker, output_dir=tmp_path / "resumed")
     checkpoint = torch.load(last, map_location="cpu", weights_only=True)
     assert [call.kwargs["step"] for call in tracker.log_metrics.call_args_list] == [0, 1]
+    resumed = tracker.log_metrics.call_args.args[0]
+    assert resumed["monitor/best"] == min(metrics["monitor"], resumed["monitor"])
+    assert resumed["perf/train_total_s"] == pytest.approx(
+        metrics["perf/epoch_s"] + resumed["perf/epoch_s"]
+    )
     assert len(checkpoint["optimizer_states"]) == 2
     for optimizer in checkpoint["optimizer_states"]:
         assert next(iter(optimizer["state"].values()))["step"] == 2
@@ -295,6 +324,7 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     config.evaluation.device = "cpu"
     config.train.max_epochs = 2
     config.train.monitor = "validation/realism/generated/dino/gaussian_mmd"
+    config.train.mode = "max"  # Exercise the opposite direction from the default loss monitor.
     for sample in config.evaluation.image_sets.sampled.values():
         sample.num_samples = 2
 
@@ -323,7 +353,22 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     assert load.call_count == 1
     assert load.call_args.args[0] == tmp_path / "checkpoints/best.ckpt"
     assert len(tracker.log_metrics.call_args_list) == 2
+    assert all(call.args[0]["perf/val_metric_s"] > 0 for call in tracker.log_metrics.call_args_list)
     scores = [call.args[0][config.train.monitor] for call in tracker.log_metrics.call_args_list]
     best = torch.load(tmp_path / "checkpoints/best.ckpt", map_location="cpu", weights_only=True)
-    assert best["epoch"] == scores.index(min(scores))
+    assert best["epoch"] == scores.index(max(scores))
+    assert tracker.log_metrics.call_args.args[0]["monitor/best"] == max(scores)
     assert len((tmp_path / "artifacts/results.csv").read_text().splitlines()) == 7
+
+
+def test_epoch_without_validation(tmp_path: Path) -> None:
+    config = replace(training_fixture(tmp_path), validation={}, test={})
+    config.train.limit_val_batches = 0
+    config.train.monitor = "train/loss/generator"
+    tracker = Mock(spec=ExperimentTracker, run_id=None)
+
+    run_training(config, tracker=tracker, output_dir=tmp_path)
+
+    metrics = tracker.log_metrics.call_args.args[0]
+    assert metrics["perf/train_samples_per_s"] > 0
+    assert not any(key.startswith(("perf/val_", "val/")) for key in metrics)

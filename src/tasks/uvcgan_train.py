@@ -27,6 +27,8 @@ def patch_loss(scores: Float[Tensor, "batch 1 h w"], *, real: bool) -> Float[Ten
 class UVCGANTrainTask(Task[UVCGAN]):
     """Update both generators and both discriminators once per unpaired batch."""
 
+    optimizer_names = ("generator", "discriminator")
+
     def __init__(
         self,
         model: UVCGAN,
@@ -72,7 +74,7 @@ class UVCGANTrainTask(Task[UVCGAN]):
             reconstructed.experimental, batch.experimental
         )
 
-    def training_step(self, batch: UnpairedBatch, batch_idx: int) -> None:
+    def training_step(self, batch: UnpairedBatch, batch_idx: int) -> dict[str, Tensor]:
         optimizers = self.optimizers()
         if not isinstance(optimizers, list):
             raise RuntimeError("UVCGAN requires two optimizers")
@@ -103,12 +105,12 @@ class UVCGANTrainTask(Task[UVCGAN]):
         self.untoggle_optimizer(generator)
 
         # Discriminator loss
-        discriminator_loss = (
-            patch_loss(synthetic_disc(fake.synthetic.detach()), real=False)
-            + patch_loss(synthetic_disc(batch.synthetic), real=True)
-            + patch_loss(experimental_disc(fake.experimental.detach()), real=False)
-            + patch_loss(experimental_disc(batch.experimental), real=True)
-        )
+        synthetic_fake = patch_loss(synthetic_disc(fake.synthetic.detach()), real=False)
+        synthetic_real = patch_loss(synthetic_disc(batch.synthetic), real=True)
+        experimental_fake = patch_loss(experimental_disc(fake.experimental.detach()), real=False)
+        experimental_real = patch_loss(experimental_disc(batch.experimental), real=True)
+
+        discriminator_loss = synthetic_fake + synthetic_real + experimental_fake + experimental_real
 
         self.manual_backward(generator_loss + discriminator_loss)
         generator.step()
@@ -116,16 +118,21 @@ class UVCGANTrainTask(Task[UVCGAN]):
 
         self.log_dict(
             {
-                "train/generator": generator_loss,
-                "train/discriminator": discriminator_loss,
-                "train/cycle": cycle,
-                "train/identity": identity,
-                "train/adversarial": adversarial,
+                "train/loss/generator": generator_loss,
+                "train/loss/discriminator": discriminator_loss,
+                "train/loss/discriminator_real": synthetic_real + experimental_real,
+                "train/loss/discriminator_fake": synthetic_fake + experimental_fake,
+                "train/loss/cycle": cycle,
+                "train/loss/identity": identity,
+                "train/loss/adversarial": adversarial,
             },
             on_step=False,
             on_epoch=True,
             logger=False,
         )
 
+        return {"generator": generator_loss.detach(), "discriminator": discriminator_loss.detach()}
+
     def validation_step(self, batch: UnpairedBatch, batch_idx: int) -> None:
-        self.log("validation/cycle", self._cycle_loss(batch, self._translate(batch)), logger=False)
+        cycle = self._cycle_loss(batch, self._translate(batch))
+        self.log("val/loss/cycle", cycle, on_step=False, on_epoch=True, logger=False)

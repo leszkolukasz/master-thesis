@@ -1,12 +1,22 @@
-"""Lightning callbacks for the shared tracker and Rich display."""
+"""Show training progress in the terminal and send one set of metrics per epoch to the tracker.
 
-from dataclasses import asdict
+Tasks and callbacks use Lightning's log() and log_dict() to record values. With
+logger=False, Lightning still makes epoch values available in trainer.callback_metrics.
+TrainingRun reads that dictionary and sends it to the configured experiment tracker.
+"""
+
+from dataclasses import asdict, dataclass, field
+from time import perf_counter
 from typing import Any
 
+import torch
 from lightning.pytorch import Callback, LightningModule, Trainer
+from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.utilities.data import BType, extract_batch_size
 from lightning.pytorch.utilities.types import STEP_OUTPUT
 from loguru import logger
 from rich.progress import Progress
+from torch.optim import Optimizer
 
 from src.evaluation.pipeline import ModelEvaluator, prepare_evaluation
 from src.evaluation.runner import TranslationRunner
@@ -18,10 +28,15 @@ from src.utils.seeding import RNGState, capture_rng_state, restore_rng_state, se
 
 
 class BatchProgress(Callback):
-    """Show training batches inside the same Rich session as data preparation."""
+    """Show the number of completed batches and the latest values from training_step().
+
+    The bar advances every batch and refreshes the values at most every 0.1 seconds
+    and on the last batch.
+    """
 
     def __init__(self, progress: Progress) -> None:
         self.progress = progress
+        self.last_refresh = 0.0
         self.bar = progress.add_task("Training", total=None, prefix="", detail="")
 
     def on_train_epoch_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
@@ -36,22 +51,192 @@ class BatchProgress(Callback):
         trainer: Trainer,
         pl_module: LightningModule,
         outputs: STEP_OUTPUT,
-        batch: object,
+        batch: BType,
         batch_idx: int,
     ) -> None:
-        self.progress.advance(self.bar)
+        now = perf_counter()
+        if now - self.last_refresh < 0.1 and batch_idx + 1 < trainer.num_training_batches:
+            self.progress.advance(self.bar)
+            return
+
+        self.last_refresh = now
+        detail = ""
+        if isinstance(outputs, dict):
+            detail = "  ".join(
+                f"{key}={float(value):.4f}"
+                for key, value in outputs.items()
+                if isinstance(value, torch.Tensor) and value.ndim == 0
+            )
+        self.progress.update(self.bar, advance=1, detail=detail)
 
     def on_fit_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         self.progress.remove_task(self.bar)
 
 
+class OptimizationMetrics(Callback):
+    """Track the learning rate and gradient size for each optimizer.
+
+    With multiple optimizers, Task.optimizer_names supplies the metric suffixes
+    in the order that configure_optimizers() returns the optimizers.
+    """
+
+    def on_train_epoch_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        self.learning_rates: dict[str, float] = {}
+
+    def on_train_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        pl_module.log_dict(self.learning_rates, on_step=False, on_epoch=True, logger=False)
+
+    def on_before_optimizer_step(
+        self, trainer: Trainer, pl_module: LightningModule, optimizer: Optimizer
+    ) -> None:
+        suffix = ""
+        if len(trainer.optimizers) > 1:
+            if not isinstance(pl_module, Task) or len(pl_module.optimizer_names) != len(
+                trainer.optimizers
+            ):
+                raise ValueError("Provide one name per optimizer")
+            suffix = "/" + pl_module.optimizer_names[trainer.optimizers.index(optimizer)]
+
+        self.learning_rates[f"optim/lr{suffix}"] = float(optimizer.param_groups[0]["lr"])
+        gradients = [
+            parameter.grad
+            for group in optimizer.param_groups
+            for parameter in group["params"]
+            if parameter.grad is not None
+        ]
+        if gradients:
+            pl_module.log(
+                f"optim/grad_norm{suffix}",
+                torch.nn.utils.get_total_norm(gradients),
+                on_step=False,
+                on_epoch=True,
+                batch_size=1, # Don't weight by batch size.
+                logger=False,
+            )
+
+
+@dataclass
+class PhaseTiming:
+    """Count samples and time batches during one training or validation pass."""
+
+    previous_end: float = field(default_factory=perf_counter)
+    batch_start: float = 0.0
+    data_s: float = 0.0
+    step_s: float = 0.0
+    samples: int = 0
+
+    def start_batch(self, batch: BType) -> None:
+        self.batch_start = perf_counter()
+        self.data_s += self.batch_start - self.previous_end
+        self.samples += extract_batch_size(batch)
+
+    def end_batch(self) -> None:
+        self.previous_end = perf_counter()
+        self.step_s += self.previous_end - self.batch_start
+
+    def metrics(self, phase: str) -> dict[str, float]:
+        return {
+            f"perf/{phase}_data_s": self.data_s,
+            f"perf/{phase}_step_s": self.step_s,
+            f"perf/{phase}_samples_per_s": self.samples / max(self.data_s + self.step_s, 1e-9),
+        }
+
+
+class PerformanceMetrics(Callback):
+    """Report how long each epoch takes and how many samples it processes per second."""
+
+    def __init__(self) -> None:
+        self.total_s = 0.0
+        self.validation: PhaseTiming | None = None
+
+    def state_dict(self) -> dict[str, float]:
+        return {"total_s": self.total_s}
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        self.total_s = state_dict["total_s"]
+
+    def on_train_epoch_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        if pl_module.device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(pl_module.device)
+
+        self.epoch_start = perf_counter()
+        self.train = PhaseTiming(previous_end=self.epoch_start)
+        self.validation = None
+
+    def on_train_batch_start(
+        self, trainer: Trainer, pl_module: LightningModule, batch: BType, batch_idx: int
+    ) -> None:
+        self.train.start_batch(batch)
+
+    def on_train_batch_end(
+        self,
+        trainer: Trainer,
+        pl_module: LightningModule,
+        outputs: STEP_OUTPUT,
+        batch: BType,
+        batch_idx: int,
+    ) -> None:
+        self.train.end_batch()
+
+    def on_validation_epoch_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        self.validation = PhaseTiming()
+
+    def on_validation_batch_start(
+        self,
+        trainer: Trainer,
+        pl_module: LightningModule,
+        batch: BType,
+        batch_idx: int,
+        dataloader_idx: int = 0,
+    ) -> None:
+        assert self.validation is not None
+        self.validation.start_batch(batch)
+
+    def on_validation_batch_end(
+        self,
+        trainer: Trainer,
+        pl_module: LightningModule,
+        outputs: STEP_OUTPUT,
+        batch: BType,
+        batch_idx: int,
+        dataloader_idx: int = 0,
+    ) -> None:
+        assert self.validation is not None
+        self.validation.end_batch()
+
+    def on_train_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
+        epoch_s = perf_counter() - self.epoch_start
+        self.total_s += epoch_s
+        metrics = self.train.metrics("train")
+        metrics["perf/epoch_s"] = epoch_s
+        metrics["perf/train_total_s"] = self.total_s
+        metrics["perf/io_bound_ratio"] = self.train.data_s / max(
+            self.train.data_s + self.train.step_s, 1e-9
+        )
+        if self.validation is not None and self.validation.samples:
+            metrics.update(self.validation.metrics("val"))
+        if pl_module.device.type == "cuda":
+            metrics["perf/max_vram_mb"] = (
+                torch.cuda.max_memory_allocated(pl_module.device) / 1024**2
+            )
+
+        pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
+
+
 class TrainingRun(Callback):
-    """Log epoch means and attach reconstruction metadata to Lightning checkpoints."""
+    """Send the epoch results to the tracker and save what we need to resume training.
+
+    Each checkpoint stores the run ID, model and task settings, preprocessing, data
+    manifest digest, training seed and random generator states. On resume, check that
+    the run and settings match, then restore randomness before the next epoch starts.
+    """
 
     def __init__(
         self, *, config: TrainConfig, tracker: ExperimentTracker, manifest_digest: str
     ) -> None:
         self.tracker = tracker
+        self.monitor = config.train.monitor
+        self.mode = config.train.mode
         self.resume_rng: RNGState | None = None
         self.metadata = {
             "train_seed": config.train.seed,
@@ -86,16 +271,33 @@ class TrainingRun(Callback):
 
     def on_train_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         metrics = {key: float(value) for key, value in trainer.callback_metrics.items()}
+
+        if self.monitor in metrics:
+            # Lightning updates the best checkpoint after this hook.
+            current = metrics[self.monitor]
+            checkpoint = trainer.checkpoint_callback
+            best = checkpoint.best_model_score if isinstance(checkpoint, ModelCheckpoint) else None
+            metrics["monitor"] = current
+            select_best = min if self.mode == "min" else max
+            metrics["monitor/best"] = (
+                select_best(float(best), current) if best is not None else current
+            )
+
         self.tracker.log_metrics(metrics, step=trainer.current_epoch)
         logger.info(
             "Epoch {} | {}",
             trainer.current_epoch + 1,
-            "  ".join(f"{key}={value:.5f}" for key, value in metrics.items()),
+            "  ".join(
+                f"{key}={value:.5f}"
+                for key, value in metrics.items()
+                if key.startswith("train/loss")
+                or key in {"monitor", "monitor/best", "perf/epoch_s"}
+            ),
         )
 
 
 class ValidationMetrics(Callback):
-    """Measure realism after Lightning enters evaluation mode, using the live inference model."""
+    """Run the configured image comparisons after each validation pass."""
 
     def __init__(self, config: TrainConfig) -> None:
         self.config = config
@@ -109,6 +311,7 @@ class ValidationMetrics(Callback):
         ):
             raise TypeError("Image evaluation requires a translation task")
 
+        start = perf_counter()
         with seeded(self.config.evaluation.seed):
             if self.evaluation is None:
                 # The runner references the live model, whose weights change in place.
@@ -130,5 +333,5 @@ class ValidationMetrics(Callback):
             f"validation/{s.evaluation}/{s.candidate}/{s.extractor}/{s.metric}": s.value
             for s in scores
         }
-        # Keep scores available to ModelCheckpoint. Only TrainingRun writes to our tracker.
+        metrics["perf/val_metric_s"] = perf_counter() - start
         pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
