@@ -1,21 +1,18 @@
-"""Render fixed validation examples without repeating the model's metric batches."""
+"""Show how translations of the same validation examples change during training."""
 
 from dataclasses import replace
 
-import torch
-from torchvision.transforms.functional import to_pil_image
-from torchvision.utils import make_grid
-
 from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from src.evaluation.image_sets import derivation_order, derive_image_sets, sample_image_sets
+from src.evaluation.reporting import preview_grid
 from src.evaluation.runner import TranslationRunner
 from src.schema import TrainConfig
 from src.tracking.protocol import ExperimentTracker
 from src.utils.seeding import derive_seed
 
 
-class ValidationPreviews:
-    """Keep the same columns across epochs and reuse images already computed for metrics."""
+class ImagePreviews:
+    """Build image grids with one row per configured image set and send them to the tracker."""
 
     def __init__(
         self, *, config: TrainConfig, translator: TranslationRunner, tracker: ExperimentTracker
@@ -43,7 +40,7 @@ class ValidationPreviews:
             ).image_sets
 
     def log(self, evaluated: dict[str, ImageSet], *, step: int) -> None:
-        """Reuse only this epoch's outputs. Compute missing rows once across all grids."""
+        """Log this epoch's previews, reusing translations already computed for validation."""
         available = dict(self.fixed)
         n = self.preview.num_samples
         for name in self.graph.sampled.keys() | self.graph.derived.keys():
@@ -69,7 +66,5 @@ class ValidationPreviews:
             )
 
         for name, rows in self.preview.grids.items():
-            columns = min(n, *(len(available[row].images) for row in rows))
-            images = torch.cat([available[row].images[:columns] for row in rows])
-            grid = make_grid(images, nrow=columns, pad_value=1.0)
-            self.tracker.log_image(to_pil_image(grid), name=f"preview/{name}", step=step)
+            grid = preview_grid(available, rows=rows, num_samples=n)
+            self.tracker.log_image(grid, name=f"preview/{name}", step=step)

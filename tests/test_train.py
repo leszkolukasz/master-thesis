@@ -436,8 +436,11 @@ def test_preview_schedule_and_shared_translations(tmp_path: Path) -> None:
         1,
     ]
     first, last = (np.asarray(logged[index].args[0]) for index in (0, -2))
-    assert first.shape == (296, 100, 3)
-    np.testing.assert_array_equal(first[:98], last[:98])
+    # The header and row labels sit outside the original 96 px crops.
+    assert (first[:30, -100:] < 255).any()
+    for y in (30, 130, 230):
+        assert (first[y : y + 96, :-100] < 255).any()
+    np.testing.assert_array_equal(first[30:126, -100:-4], last[30:126, -100:-4])
 
 
 def test_invalid_preview_config() -> None:

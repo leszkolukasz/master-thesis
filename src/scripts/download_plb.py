@@ -27,7 +27,7 @@ from src.utils.hydra import typed_config
 
 
 def dataset_config(name: str) -> DatasetConfig:
-    """Load a dataset preset without changing the download CLI."""
+    """Read the paths for a local or remote PLB dataset from its Hydra preset."""
     register_configs()
     with initialize(config_path="../../configs"):
         config = compose(config_name="prepare", overrides=[f"dataset={name}"])
@@ -47,7 +47,7 @@ def fetch_array(
     shape: tuple[int, ...],
     dtype: str,
 ) -> None:
-    """Stream only the requested prefix of the first randomized SPIRE shard."""
+    """Download the first count rows of a remote NumPy array, resuming partial transfers."""
     expected = (count, *shape)
 
     if path.exists():
@@ -101,6 +101,7 @@ def fetch_array(
 
 
 def synthetic(host: str, *, root: Path, source: str, dest: Path, count: int) -> None:
+    """Download matching SPIRE projections and labels and write metadata for the subset."""
     dest.mkdir(parents=True, exist_ok=True)
     meta = json.loads(subprocess.check_output([*SSH, host, f"cat {root}/{source}/metadata.json"]))
 
@@ -128,6 +129,7 @@ def synthetic(host: str, *, root: Path, source: str, dest: Path, count: int) -> 
 
 
 def photos(host: str, dest: Path, *, root: Path, folder: str, images: str, csv_name: str) -> int:
+    """Download TEM crops or backgrounds and verify that the files match the metadata."""
     dest.mkdir(parents=True, exist_ok=True)
     remote = f"{host}:{root}/{folder}"
 

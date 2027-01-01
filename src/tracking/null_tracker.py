@@ -8,10 +8,7 @@ if TYPE_CHECKING:
 
 
 class NullTracker:
-    """Record nothing, so a run can skip the experiment store without branching.
-
-    Every argument is accepted for interface compatibility and ignored.
-    """
+    """Run experiments locally with all tracker operations disabled."""
 
     def __init__(
         self,
@@ -35,7 +32,7 @@ class NullTracker:
         pass
 
     def log_image(self, image: Image.Image, *, name: str, step: int | None = None) -> None:
-        """Record a standalone image or a preview at the given zero-based epoch."""
+        """Ignore the image because tracking is disabled."""
         pass
 
     def log_artifact(self, path: str) -> None:

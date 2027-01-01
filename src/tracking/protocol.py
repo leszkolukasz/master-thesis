@@ -8,7 +8,7 @@ type RunStatus = Literal["success", "failed", "interrupted"]
 
 @runtime_checkable
 class ExperimentTracker(Protocol):
-    """Define what a run uses to record metrics, hyperparameters and its final status."""
+    """Report an experiment's settings, metrics and outputs to a tracking service."""
 
     @property
     def run_id(self) -> str | None:
@@ -24,7 +24,7 @@ class ExperimentTracker(Protocol):
         ...
 
     def log_image(self, image: Image.Image, *, name: str, step: int | None = None) -> None:
-        """Record a standalone image or a preview at the given zero-based epoch."""
+        """Save an image on its own or attach it to a zero-based training epoch."""
         ...
 
     def log_artifact(self, path: str) -> None:

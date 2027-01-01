@@ -17,7 +17,7 @@ SPIRE = Path("external/SPIRE")
 
 
 def build_spire(build_dir: Path, *, workers: int) -> None:
-    """Compile the pinned Python bindings without a GUI or HTTP server."""
+    """Build the Python extension used to render SPIRE projections locally."""
     subprocess.run(
         [
             "cmake",
@@ -40,7 +40,7 @@ def _setup_worker(build_dir: Path) -> None:
 
 
 def _render(parameters: dict[str, float]) -> NDArray[np.uint8]:
-    """Pass the same buffer and membrane arguments as the SPIRE HTTP endpoint."""
+    """Simulate one grayscale projection using the supplied crystal and slice parameters."""
     spirepy = importlib.import_module("spirepy")
     options = parameters.copy()
     width = int(options.pop("W"))
@@ -61,7 +61,7 @@ def _render(parameters: dict[str, float]) -> NDArray[np.uint8]:
 def render_shard(
     path: Path, *, build_dir: Path, draws: list[dict[str, float]], size: int, workers: int
 ) -> None:
-    """Write uint8 projections to a NumPy shard in the order of the parameter draws."""
+    """Render a batch of projections to a NumPy file in the same order as their labels."""
     images = np.lib.format.open_memmap(
         path, mode="w+", dtype=np.uint8, shape=(len(draws), size, size)
     )

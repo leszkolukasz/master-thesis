@@ -1,4 +1,4 @@
-"""Stable random streams and checkpoint-safe global RNG state."""
+"""Make random draws reproducible across experiments and resumed training runs."""
 
 import hashlib
 import json
@@ -12,14 +12,14 @@ import torch
 
 
 def derive_seed(seed: int, *keys: str | int) -> int:
-    """Derive a stable 64-bit seed independently of call order and Python hash randomization."""
+    """Create a repeatable seed for a specific operation, independent of call order."""
     encoded = json.dumps([seed, *keys], separators=(",", ":")).encode()
     return int.from_bytes(hashlib.sha256(encoded).digest()[:8], "big")
 
 
 @contextmanager
 def seeded(seed: int) -> Generator[None]:
-    """Temporarily seed global RNGs for third-party code without a generator argument."""
+    """Seed Python, NumPy and PyTorch for this block, then restore their previous states."""
     state = capture_rng_state()
     try:
         random.seed(seed)
@@ -38,7 +38,7 @@ class RNGState(TypedDict):
 
 
 def capture_rng_state() -> RNGState:
-    """Store NumPy keys as plain integers for weights-only checkpoint loading."""
+    """Save the current Python, NumPy and PyTorch random states for a checkpoint."""
     name, keys, position, has_gaussian, cached = np.random.get_state()
     return RNGState(
         python=random.getstate(),
@@ -49,7 +49,7 @@ def capture_rng_state() -> RNGState:
 
 
 def restore_rng_state(state: RNGState) -> None:
-    """Restore global streams after Lightning has reconstructed the training objects."""
+    """Continue Python, NumPy and PyTorch random sequences from a saved state."""
     random.setstate(state["python"])
     name, keys, position, has_gaussian, cached = state["numpy"]
     np.random.set_state((name, np.asarray(keys, dtype=np.uint32), position, has_gaussian, cached))

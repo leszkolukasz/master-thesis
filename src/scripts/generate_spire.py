@@ -1,4 +1,4 @@
-"""Generate a named SPIRE dataset beside the template projections."""
+"""Generate a labeled SPIRE dataset using an existing dataset as a template."""
 
 import hydra
 from loguru import logger

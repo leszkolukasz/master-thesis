@@ -44,5 +44,7 @@ class UVCGANConfig(ModelConfig):
 
 @dataclass
 class CheckpointConfig:
+    """Load a specific checkpoint by path or select the best checkpoint from a run."""
+
     path: Path | None = None
     run_id: str | None = None

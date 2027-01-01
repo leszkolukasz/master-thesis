@@ -83,6 +83,24 @@ For additional context on GRANA project, SPIRE and model architectures you can:
   its size makes it difficult to read or navigate. For example, keep cropping and normalization
   as separate functions in `transforms.py` while the module is small.
 - Reserve comments for non-obvious decisions and constraints.
+
+## Documentation and docstrings
+
+- Write for someone reading the project for the first time. Open each section or docstring
+  with what the reader can do or what the component does and why. A heading or class name
+  alone rarely explains its purpose.
+- Introduce concepts in the order the reader needs them. Define an image set before describing
+  sampled and derived sets. Show where the sets in an example come from before comparing them.
+- Explain the general behavior first, then show a concrete example. Keep the same example
+  across related sections so the reader can follow the data from input to result.
+- Keep the README focused on using the project and ARCHITECTURE.md on how the parts fit
+  together. Link to the YAML or name the setting that controls a behavior. Keep configurable
+  values and model-specific choices in examples. Use `--help` and `--cfg job` for current options.
+- Use short sentences and plain language. Cut repetition while keeping the context needed
+  to understand the next step. Use tables for comparisons and commands for actions.
+- Make docstrings useful at the call site. Explain what goes in, what comes out and any
+  behavior a caller might miss. For example, describe which samples a dataset filters out
+  and which transforms it applies before returning an image.
 - Write concise Google-style docstrings for public APIs, protocols, models and subtle contracts.
   Document public parameters in signature order and explain relevant shapes, units, ordering,
   mutations and failure modes. Skip obvious helpers and self-explanatory config schemas.

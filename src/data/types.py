@@ -13,7 +13,7 @@ type GrayImage = NDArray[np.uint8]
 
 
 class SourceImage(NamedTuple):
-    """Grayscale source pixels and their sampling density before rescaling."""
+    """A grayscale image and its pixel scale before the dataset transform runs."""
 
     pixels: GrayImage
     pixels_per_nm: float
@@ -25,7 +25,11 @@ type Transform = Callable[[SourceImage], Float32[Tensor, "1 H W"]]
 
 @dataclass(frozen=True)
 class CrystalParameters:
-    """Raw SPIRE parameters in nm, volume fraction and signed direction components."""
+    """The geometry and viewing direction used to simulate a SPIRE projection.
+
+    Cell size and slice position are in nm. The channel volume is a fraction,
+    and the signed Miller indices describe the viewing direction.
+    """
 
     uc_scale_ab: float
     channel_vol_prop: float

@@ -1,4 +1,4 @@
-"""Fit a configured Lightning task on the frozen training and validation splits."""
+"""Train an image translation model and optionally evaluate its best checkpoint."""
 
 from pathlib import Path
 
@@ -38,6 +38,11 @@ register_configs()
 
 
 def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir: Path) -> None:
+    """Train or resume a task on the splits recorded in the dataset manifest.
+
+    If test comparisons are configured, evaluate the best checkpoint on the
+    test split after training.
+    """
     seed_everything(config.train.seed, workers=True)
 
     chkpt_directory = checkpoint_directory(

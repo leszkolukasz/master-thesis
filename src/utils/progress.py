@@ -73,7 +73,7 @@ def progress_session() -> Generator[Progress]:
 
 
 class track[T]:
-    """Iterate over ``sequence`` with a nestable Rich progress bar and postfix updates."""
+    """Show progress while iterating over a collection, including inside another progress bar."""
 
     def __init__(
         self,
@@ -93,6 +93,7 @@ class track[T]:
         self._detail = ""
 
     def set_postfix(self, **metrics: float | int | str) -> None:
+        """Display the latest metric values next to the progress bar."""
         formatted = "  ".join(
             f"{key}={value:.4f}" if isinstance(value, float) else f"{key}={value}"
             for key, value in metrics.items()
@@ -122,11 +123,7 @@ class track[T]:
 
 @contextmanager
 def log_step(title: str, *, spinner: bool = True) -> Generator[None]:
-    """Log a step boundary with elapsed time and optionally show a live spinner.
-
-    A nested ``spinner=True`` joins the active live display and gets its own task and elapsed
-    timer. Set ``spinner=False`` only when you explicitly want log lines without a task.
-    """
+    """Log how long a step takes and whether it succeeds. Set spinner=False for logs alone."""
     logger.info("==> {}", title)
     start = time.perf_counter()
     try:

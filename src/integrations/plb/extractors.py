@@ -15,7 +15,7 @@ def dinov2(
     image_size: int = 224,
     normalize_features: bool = True,
 ) -> DinoFeatureExtractor:
-    """Load the pretrained timm model using PLB's input and feature normalization."""
+    """Load DINOv2 to extract features from grayscale images using PLB preprocessing."""
     return DinoFeatureExtractor(
         model_name=model_name, image_size=image_size, normalize_features=normalize_features
     )
@@ -29,7 +29,7 @@ def cem_resnet50(
     mean: Sequence[float] | None = None,
     std: Sequence[float] | None = None,
 ) -> CEMResNet50FeatureExtractor:
-    """Load a trusted CEM1.5M checkpoint including its channel statistics."""
+    """Load a CEM ResNet-50 feature extractor from a trusted microscopy checkpoint."""
     return CEMResNet50FeatureExtractor(
         checkpoint_path=str(checkpoint_path),
         mean=mean,

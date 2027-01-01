@@ -20,7 +20,7 @@ from src.utils.typecheck import runtime_check
 
 
 class Perturbation(Protocol):
-    """Preserve batch shape and order while perturbing normalized CPU images."""
+    """Modify a batch of normalized CPU images while preserving its shape and order."""
 
     def __call__(
         self, images: Float32[Tensor, "n 1 h w"], *, seed: int
@@ -41,7 +41,7 @@ def _resolve_translator(
 def validate_transforms(
     spec: DerivedImageSetConfig, *, name: str, translator: TranslationRunner | None
 ) -> list[str]:
-    """Validate transforms and return any additional image set dependencies."""
+    """Check that the transforms can run and list any extra image sets they need."""
     dependencies: list[str] = []
     if not spec.transforms:
         raise ValueError(f"Missing transforms for {name}")
@@ -70,7 +70,7 @@ def apply_transform(
     image_sets: Mapping[str, ImageSet] | None,
     translator: TranslationRunner | None,
 ) -> Float32[Tensor, "m 1 h w"]:
-    """Apply one step, keeping repeated draws adjacent in source order."""
+    """Apply one perturbation, background multiplication or translation to a batch."""
     match step:
         case TranslateConfig():
             runner = _resolve_translator(step, translator, name=name)

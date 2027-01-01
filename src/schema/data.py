@@ -1,4 +1,4 @@
-"""Input locations relative to a local or mounted PLB root."""
+"""Configure where PLB images come from, how to crop them and how to split them."""
 
 from dataclasses import dataclass
 from math import isfinite
@@ -60,6 +60,8 @@ type Split = Literal["train", "validation", "test"]
 
 @dataclass
 class SyntheticSplits:
+    """Assign a separate SPIRE dataset directory to each split."""
+
     train: str = MISSING
     validation: str = MISSING
     test: str = MISSING

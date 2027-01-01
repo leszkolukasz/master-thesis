@@ -15,7 +15,7 @@ from src.utils.typecheck import runtime_check
 def gaussian_noise(
     images: Float32[Tensor, "n 1 h w"], *, sigma: float, seed: int
 ) -> Float32[Tensor, "n 1 h w"]:
-    """Add seeded noise with standard deviation sigma in [0, 1] intensity units."""
+    """Add Gaussian noise with standard deviation sigma on the normalized intensity scale."""
     if not isfinite(sigma) or sigma < 0:
         raise ValueError("Expected finite nonnegative noise sigma")
 
@@ -32,7 +32,7 @@ def gaussian_noise(
 def gaussian_blur(
     images: Float32[Tensor, "n 1 h w"], *, sigma_px: float, seed: int | None = None
 ) -> Float32[Tensor, "n 1 h w"]:
-    """Blur each image with PLB's reflected boundaries and sigma in pixels. The seed is ignored."""
+    """Smooth each image with a Gaussian filter of standard deviation sigma_px pixels."""
     if not isfinite(sigma_px) or sigma_px <= 0:
         raise ValueError("Expected finite positive blur sigma_px")
 
@@ -44,10 +44,7 @@ def gaussian_blur(
 def microscopic_noise(
     images: Float32[Tensor, "n 1 h w"], *, strength: float, seed: int
 ) -> Float32[Tensor, "n 1 h w"]:
-    """Blend in PLB's seeded grain, blur and sensor simulation at strength in [0, 1].
-
-    Zero preserves the original float pixels. PLB quantizes the simulated output to uint8.
-    """
+    """Simulate microscopy noise and blur. Strength ranges from 0 (unchanged) to 1."""
     if not 0 <= strength <= 1:
         raise ValueError("Expected microscopic noise strength in [0, 1]")
     if strength == 0:

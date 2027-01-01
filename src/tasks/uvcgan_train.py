@@ -20,12 +20,16 @@ type OptimizerFactory = Callable[[Iterable[nn.Parameter]], Optimizer]
 
 @runtime_check
 def patch_loss(scores: Float[Tensor, "batch 1 h w"], *, real: bool) -> Float[Tensor, ""]:
-    """Least-squares GAN loss on raw PatchGAN scores."""
+    """Measure how closely each patch score matches the requested real or fake label."""
     return F.mse_loss(scores, torch.ones_like(scores) if real else torch.zeros_like(scores))
 
 
 class UVCGANTrainTask(Task[UVCGAN]):
-    """Update both generators and both discriminators once per unpaired batch."""
+    """Train UVCGAN to translate between unpaired SPIRE and TEM images.
+
+    The generators learn from adversarial, cycle and identity losses. Each
+    discriminator learns to distinguish real images from translations in its domain.
+    """
 
     optimizer_names = ("generator", "discriminator")
 
@@ -75,6 +79,7 @@ class UVCGANTrainTask(Task[UVCGAN]):
         )
 
     def training_step(self, batch: UnpairedBatch, batch_idx: int) -> dict[str, Tensor]:
+        """Update the generators and discriminators and return their losses for display."""
         optimizers = self.optimizers()
         if not isinstance(optimizers, list):
             raise RuntimeError("UVCGAN requires two optimizers")
@@ -134,5 +139,6 @@ class UVCGANTrainTask(Task[UVCGAN]):
         return {"generator": generator_loss.detach(), "discriminator": discriminator_loss.detach()}
 
     def validation_step(self, batch: UnpairedBatch, batch_idx: int) -> None:
+        """Measure how well each image survives translation to the other domain and back."""
         cycle = self._cycle_loss(batch, self._translate(batch))
         self.log("val/loss/cycle", cycle, on_step=False, on_epoch=True, logger=False)

@@ -18,7 +18,7 @@ from src.data.types import CrystalParameters, SourceImage, SyntheticSample, Tran
 
 
 class SyntheticMetadata(BaseModel):
-    """Validate the SPIRE metadata."""
+    """The layout, pixel scale and parameter columns of a SPIRE dataset."""
 
     model_config = ConfigDict(frozen=True, allow_inf_nan=False, strict=True)
 
@@ -41,10 +41,10 @@ class SyntheticMetadata(BaseModel):
 
 
 class SyntheticDataset(Dataset[SyntheticSample]):
-    """Read SPIRE projections and their crystal parameters from memory-mapped NumPy shards.
+    """Load simulated SPIRE images and the crystal parameters used to generate them.
 
-    Pass the unscaled projection and pixel density to the transform while
-    preserving the original parameter values.
+    Images are read on demand from memory-mapped NumPy files. The supplied
+    transform changes only the image, so labels describe the original projection.
     """
 
     def __init__(self, directory: Path, transform: Transform) -> None:
@@ -94,7 +94,7 @@ class SyntheticDataset(Dataset[SyntheticSample]):
         return self.sample(index)
 
     def sample(self, index: int, *, augmentation_seed: int | None = None) -> SyntheticSample:
-        """Read a sample with an optional per-draw seed for training crops."""
+        """Return one projection and its labels. Set augmentation_seed to repeat the crop."""
         if not 0 <= index < len(self):
             raise IndexError(index)
 

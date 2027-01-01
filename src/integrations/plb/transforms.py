@@ -1,4 +1,4 @@
-"""UVCGAN training crops from the pinned PLB checkout."""
+"""Prepare SPIRE projections and TEM images at a common physical scale."""
 
 from functools import partial
 
@@ -60,7 +60,7 @@ def _training_crop(
 
 
 def synthetic_train_transform(config: PreprocessingConfig) -> Compose:
-    """Apply PLB's uniform SPIRE crop and scale uint8 pixels to [0, 1]."""
+    """Rescale SPIRE images, randomly rotate and shift the crop, then normalize to [0, 1]."""
     return Compose(
         [
             partial(
@@ -80,7 +80,7 @@ def synthetic_train_transform(config: PreprocessingConfig) -> Compose:
 
 
 def experimental_train_transform(config: PreprocessingConfig) -> Compose:
-    """Apply PLB's TEM flips and normally distributed shifts after physical rescaling."""
+    """Rescale TEM images, randomly rotate, shift or flip the crop, then normalize to [0, 1]."""
     return Compose(
         [
             partial(

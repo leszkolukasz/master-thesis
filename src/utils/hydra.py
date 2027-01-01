@@ -17,7 +17,7 @@ _EXECUTION_WHITELIST = (
 
 
 class typed_instantiate[T]:
-    """Instantiate a Hydra config while pinning the result type, since Hydra returns ``Any``."""
+    """Build the object described by a Hydra config with a caller-specified return type."""
 
     def __new__(cls, config: Any, *args: Any, **kwargs: Any) -> T:
         kwargs.setdefault("_execution_whitelist_", _EXECUTION_WHITELIST)
@@ -25,7 +25,7 @@ class typed_instantiate[T]:
 
 
 def typed_config[T](cfg: DictConfig, expected_type: type[T]) -> T:
-    """Resolve a structured Hydra config and verify the resulting object type."""
+    """Resolve Hydra settings into a Python object and check its type."""
     config = OmegaConf.to_object(cfg)
     if not isinstance(config, expected_type):
         raise TypeError(f"Expected {expected_type.__name__}")

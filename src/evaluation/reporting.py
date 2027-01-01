@@ -1,5 +1,6 @@
-"""Publish full evaluation results and compact comparisons."""
+"""Save evaluation results and plot comparisons for the experiment tracker."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from io import BytesIO
 from pathlib import Path
@@ -7,16 +8,52 @@ from pathlib import Path
 import pandas as pd
 from loguru import logger
 from matplotlib.figure import Figure
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
+from torchvision.transforms.functional import to_pil_image
 
 from external.PLB.evaluation.src.plbevaluation.evaluator import EvaluationResult
+from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from src.tracking.protocol import ExperimentTracker
+
+
+def preview_grid(
+    image_sets: Mapping[str, ImageSet], *, rows: Sequence[str], num_samples: int
+) -> Image.Image:
+    """Label each row by image set and each column by position within that set.
+
+    Unrelated sets can show different source images in the same column.
+    """
+    columns = min(num_samples, *(len(image_sets[row].images) for row in rows))
+    height, width = image_sets[rows[0]].images.shape[-2:]
+    font = ImageFont.load_default(size=14)
+    labels = [row.replace("_", " ") for row in rows]
+    gap = 4
+    left = round(max(font.getlength(label) for label in labels)) + 24
+    top = 30
+    grid = Image.new(
+        "RGB",
+        (left + columns * (width + gap), top + len(rows) * (height + gap)),
+        "white",
+    )
+    draw = ImageDraw.Draw(grid)
+
+    for column in range(columns):
+        center = left + column * (width + gap) + width // 2
+        draw.text((center, top // 2), f"#{column + 1}", fill="black", font=font, anchor="mm")
+
+    for index, row in enumerate(rows):
+        y = top + index * (height + gap)
+        draw.text((10, y + height // 2), labels[index], fill="black", font=font, anchor="lm")
+        for column, image in enumerate(image_sets[row].images[:columns]):
+            grid.paste(to_pil_image(image), (left + column * (width + gap), y))
+
+    return grid
 
 
 def log_results(
     results: list[EvaluationResult], *, tracker: ExperimentTracker, artifacts_dir: Path
 ) -> None:
-    """Save all scores in evaluation order and plot candidates on comparable scales."""
+    """Write one CSV row per score and send the table and plots to the active tracker."""
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     results_path = artifacts_dir / "results.csv"
     scores = pd.DataFrame([asdict(result) for result in results])
@@ -33,7 +70,7 @@ def log_results(
 
 
 def plot_comparison(comparison: pd.DataFrame) -> Image.Image:
-    """Group extractor scores by candidate on a shared scale for one metric."""
+    """Plot one metric with bars grouped by candidate and colored by extractor."""
     first = comparison.iloc[0]
     scores = comparison.pivot(index="candidate", columns="extractor", values="value")
     scores = scores.loc[comparison["candidate"].unique(), comparison["extractor"].unique()]

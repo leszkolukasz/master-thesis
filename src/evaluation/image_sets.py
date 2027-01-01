@@ -1,4 +1,4 @@
-"""Build evaluation inputs from a frozen PLB manifest."""
+"""Sample evaluation images and create new image sets by transforming them."""
 
 import random
 from collections import defaultdict
@@ -36,7 +36,7 @@ from src.utils.seeding import derive_seed
 
 @dataclass(frozen=True)
 class EvaluationInputs:
-    """Named image sets and original SPIRE labels indexed by source ID."""
+    """The images selected for evaluation and the SPIRE labels for each source projection."""
 
     image_sets: dict[str, ImageSet]
     parameters_by_source: dict[str, CrystalParameters]
@@ -45,10 +45,10 @@ class EvaluationInputs:
 def sample_tem_records(
     records: list[ExperimentalMetadata], *, sample_counts: dict[str, int], seed: int
 ) -> dict[str, list[ExperimentalMetadata]]:
-    """Draw exact crop budgets without sharing micrographs between named sets.
+    """Sample TEM crops for each named set without sharing source micrographs.
 
-    Shuffle micrographs, then crops within each micrograph. Discard unused crops
-    from a boundary micrograph so they cannot leak into the next set.
+    A set can run out of eligible micrographs even when enough crops remain,
+    because unused crops from a selected micrograph stay out of the other sets.
     """
     crops_by_micrograph: dict[str, list[ExperimentalMetadata]] = defaultdict(list)
     for record in sorted(records, key=lambda crop: crop.filename):
@@ -79,7 +79,10 @@ def sample_tem_records(
 def derivation_order(
     config: ImageSetsConfig, *, translator: TranslationRunner | None = None
 ) -> list[str]:
-    """Check all set references before loading data and return derived names in dependency order."""
+    """Find the order in which to build image sets so their inputs are ready.
+
+    Reject missing sources, circular dependencies and unsupported translations.
+    """
     duplicates = config.sampled.keys() & config.derived.keys()
     if duplicates:
         raise ValueError(f"Duplicate image set names: {sorted(duplicates)}")
@@ -111,7 +114,7 @@ def sample_image_sets(
     split: Literal["validation", "test"],
     image_sets: ImageSetsConfig,
 ) -> EvaluationInputs:
-    """Load fixed samples and labels without applying the derived transformations."""
+    """Draw the base image sets and their SPIRE labels from one evaluation split."""
     if split not in ("validation", "test"):
         raise ValueError("Expected validation or test split")
 
@@ -152,7 +155,7 @@ def sample_synthetic_sets(
     split: Literal["validation", "test"],
     sample_counts: dict[str, int],
 ) -> EvaluationInputs:
-    """Draw disjoint SPIRE sets and retain the simulation parameters by projection ID."""
+    """Sample distinct SPIRE projections and keep their labels for later comparisons."""
     prepared_sets: dict[str, ImageSet] = {}
     parameters: dict[str, CrystalParameters] = {}
     if not sample_counts:
@@ -188,7 +191,7 @@ def sample_experimental_sets(
     split: Literal["validation", "test"],
     sample_counts: dict[str, int],
 ) -> dict[str, ImageSet]:
-    """Materialize TEM sets with disjoint source micrographs."""
+    """Load TEM crops into named sets that share no source micrographs."""
     if not sample_counts:
         return {}
 
@@ -227,7 +230,7 @@ def sample_background_sets(
     split: Literal["validation", "test"],
     image_sets: ImageSetsConfig,
 ) -> dict[str, ImageSet]:
-    """Draw backgrounds independently of TEM. Only explicit replacement allows reuse."""
+    """Sample TEM backgrounds for each set. Enable replacement to allow repeated images."""
     counts = image_sets.counts("backgrounds")
     if not counts:
         return {}
@@ -270,7 +273,7 @@ def derive_image_sets(
     seed: int,
     translator: TranslationRunner | None,
 ) -> dict[str, ImageSet]:
-    """Evaluate the validated graph in dependency order without changing fixed inputs."""
+    """Build the requested image sets from fixed inputs and return only the new sets."""
     available = dict(fixed)
     for name in track(order, "Deriving image sets"):
         spec = graph.derived[name]
@@ -295,7 +298,10 @@ def derive_image_set(
     image_sets: Mapping[str, ImageSet] | None = None,
     translator: TranslationRunner | None = None,
 ) -> ImageSet:
-    """Apply ordered steps. Repeated draws stay adjacent to their source in input order."""
+    """Create a new image set by applying the configured transforms in order.
+
+    Multiple translations of one image stay together and share its source ID.
+    """
     images = parent.images
     for position, step in enumerate(spec.steps):
         # Hold random draws fixed across strengths for the same source.

@@ -41,7 +41,7 @@ class SamplingRanges(BaseModel):
 
 
 class DiamondMetadata(SyntheticMetadata):
-    """Include the simulation settings needed to reproduce PLB projections."""
+    """Simulation settings and parameter ranges for a dataset of Diamond projections."""
 
     # PLB uses this spelling in its exported metadata.
     fixed_parameters: ProjectionSettings = Field(
@@ -52,7 +52,7 @@ class DiamondMetadata(SyntheticMetadata):
 
 
 class GeneratedMetadata(DiamondMetadata):
-    """Record the seed, simulator revision and settings used for a local shard."""
+    """Simulation settings and simulator version used to reproduce a local dataset."""
 
     seed: int
     spire_commit: str
@@ -60,7 +60,11 @@ class GeneratedMetadata(DiamondMetadata):
 
 
 def generate_synthetic(config: SpireConfig, *, template: Path) -> Path:
-    """Publish a deterministic PLB shard atomically, reusing matching data on later runs."""
+    """Generate labeled SPIRE projections using the template dataset's parameter ranges.
+
+    Return the dataset directory. If it exists, reuse it only when the generation
+    settings match.
+    """
     directory = template.parent / config.name
     source = DiamondMetadata.model_validate_json((template / "metadata.json").read_bytes())
     metadata = _generated_metadata(config, source=source)

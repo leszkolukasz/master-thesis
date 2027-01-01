@@ -11,6 +11,8 @@ from src.schema.translators import Direction
 
 @dataclass
 class SampledImageSetConfig:
+    """Select a number of images from one dataset. Only backgrounds may be drawn repeatedly."""
+
     dataset: str = MISSING
     num_samples: int = MISSING
     replacement: bool = False
@@ -74,13 +76,15 @@ _TRANSFORMS = TypeAdapter(list[Transform])
 
 @dataclass
 class DerivedImageSetConfig:
+    """Create a new image set by transforming a source set in the specified order."""
+
     source: str = MISSING
     # OmegaConf cannot represent a list of discriminated unions.
     transforms: list[dict[str, Any]] = MISSING
 
     @property
     def steps(self) -> list[Transform]:
-        """Resolve the schema of each Hydra list entry by its type."""
+        """Validate each transform and return its typed settings in execution order."""
         return _TRANSFORMS.validate_python(self.transforms)
 
 
@@ -90,7 +94,7 @@ class ImageSetsConfig:
     derived: dict[str, DerivedImageSetConfig] = field(default_factory=dict)
 
     def select(self, names: set[str]) -> "ImageSetsConfig":
-        """Keep requested sets and their transitive sources, including background multipliers."""
+        """Keep the requested sets and all inputs needed to build them, including backgrounds."""
         pending = list(names)
         required: set[str] = set()
         while pending:
@@ -114,6 +118,7 @@ class ImageSetsConfig:
     def counts(
         self, dataset: Literal["synthetic", "experimental", "backgrounds"]
     ) -> dict[str, int]:
+        """Return the requested sample count for each set drawn from this dataset."""
         return {
             name: spec.num_samples for name, spec in self.sampled.items() if spec.dataset == dataset
         }

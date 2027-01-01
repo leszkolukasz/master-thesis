@@ -1,4 +1,4 @@
-"""Share one runtime checking switch with the standalone evaluation package."""
+"""Enable or disable runtime type checks for the thesis and PLB evaluation code together."""
 
 from external.PLB.evaluation.src.plbevaluation.typecheck import (
     configure_runtime_typecheck,

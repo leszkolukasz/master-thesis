@@ -1,8 +1,7 @@
-"""Show training progress in the terminal and send one set of metrics per epoch to the tracker.
+"""Track progress, report epoch metrics and save the state needed to resume training.
 
-Tasks and callbacks use Lightning's log() and log_dict() to record values. With
-logger=False, Lightning still makes epoch values available in trainer.callback_metrics.
-EpochMetricsLogger reads that dictionary and sends it to the configured experiment tracker.
+Lightning collects values from log() and log_dict() in trainer.callback_metrics
+even with logger=False. EpochMetricsLogger sends them to the experiment tracker.
 """
 
 from dataclasses import asdict, dataclass, field
@@ -24,16 +23,12 @@ from src.nn.translation import TranslationModel
 from src.schema import TrainConfig
 from src.tasks import Task
 from src.tracking.protocol import ExperimentTracker
-from src.training.previews import ValidationPreviews
+from src.training.previews import ImagePreviews
 from src.utils.seeding import RNGState, capture_rng_state, restore_rng_state, seeded
 
 
 class BatchProgress(Callback):
-    """Show the number of completed batches and the latest values from training_step().
-
-    The bar advances every batch and refreshes the values at most every 0.1 seconds
-    and on the last batch.
-    """
+    """Show batch progress and the latest scalar values returned by training_step()."""
 
     def __init__(self, progress: Progress) -> None:
         self.progress = progress
@@ -118,7 +113,7 @@ class OptimizationMetrics(Callback):
 
 @dataclass
 class PhaseTiming:
-    """Count samples and time batches during one training or validation pass."""
+    """Measure time spent between and within batches to estimate throughput for one phase."""
 
     previous_end: float = field(default_factory=perf_counter)
     batch_start: float = 0.0
@@ -144,7 +139,7 @@ class PhaseTiming:
 
 
 class PerformanceMetrics(Callback):
-    """Report how long each epoch takes and how many samples it processes per second."""
+    """Report epoch duration, training and validation throughput, and peak GPU memory."""
 
     def __init__(self) -> None:
         self.total_s = 0.0
@@ -293,24 +288,23 @@ class EpochMetricsLogger(Callback):
             "  ".join(
                 f"{key}={value:.5f}"
                 for key, value in metrics.items()
-                if key.startswith("train/loss")
-                or key in {"monitor", "monitor/best", "perf/epoch_s"}
+                if key in {"monitor", "monitor/best"}
             ),
         )
 
 
 class ValidationMetrics(Callback):
-    """Compute validation scores and periodically show the images used to obtain them.
+    """Evaluate the current model on the same validation images each epoch.
 
-    The runner references the live model. Only the inputs and evaluator are kept
-    between epochs. Each preview uses the current epoch's translations.
+    Each configured comparison produces one score. Scheduled previews show
+    how translations of the same inputs change over time.
     """
 
     def __init__(self, *, config: TrainConfig, tracker: ExperimentTracker) -> None:
         self.config = config
         self.tracker = tracker
         self.evaluation: ModelEvaluator | None = None
-        self.previews: ValidationPreviews | None = None
+        self.previews: ImagePreviews | None = None
         self.runner: TranslationRunner | None = None
 
     def on_validation_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
@@ -360,7 +354,7 @@ class ValidationMetrics(Callback):
 
             if preview:
                 if self.previews is None:
-                    self.previews = ValidationPreviews(
+                    self.previews = ImagePreviews(
                         config=self.config, translator=self.runner, tracker=self.tracker
                     )
                 self.previews.log(images, step=trainer.current_epoch)

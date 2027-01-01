@@ -14,7 +14,7 @@ _NOISY_LOGGERS = ("hydra", "lightning", "lightning.fabric", "mlflow", "torch", "
 
 
 class InterceptHandler(logging.Handler):
-    """Forward stdlib ``logging`` records to loguru so every library shares one sink."""
+    """Route messages from Python's logging module through Loguru."""
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -37,12 +37,9 @@ def _console_sink(message: str) -> None:
 
 
 def setup_logging() -> Path:
-    """Send loguru and stdlib logs to stderr and to a file inside the current Hydra run.
+    """Show logs in the terminal and save a detailed log for the active Hydra run.
 
-    Needs an active Hydra run: the log path comes from its output directory.
-
-    Returns:
-        The path of the run's system log, which trackers upload when the run ends.
+    Return the log file path so the tracker can attach it to the run.
     """
     logging.basicConfig(handlers=[InterceptHandler()], level=logging.DEBUG, force=True)
 

@@ -152,11 +152,12 @@ class TrainConfig(ExperimentConfig):
 
     @property
     def validation_comparisons(self) -> dict[str, TwoSampleEvaluationConfig]:
-        """Keep the YAML names when preparing comparisons for the shared evaluator."""
+        """Convert each named validation score into a comparison for the shared evaluator."""
         return {name: spec.to_evaluation() for name, spec in self.validation.items()}
 
 
 def register_configs() -> None:
+    """Register the typed Hydra settings used by the experiment scripts."""
     store = ConfigStore.instance()
 
     store.store(name="generate_spire_template", node=GenerateSpireConfig, replace=True)

@@ -13,7 +13,11 @@ from src.utils.typecheck import runtime_check
 
 
 class TranslationRunner:
-    """Run an evaluation model in batches and return normalized CPU images in input order."""
+    """Translate image sets in batches for evaluation.
+
+    The runner moves the supplied model to the selected device and switches it
+    to evaluation mode.
+    """
 
     def __init__(self, *, model: TranslationModel, batch_size: int, device: str) -> None:
         if batch_size < 1:
@@ -25,7 +29,7 @@ class TranslationRunner:
 
     @classmethod
     def from_checkpoint(cls, path: Path, *, batch_size: int, device: str) -> "TranslationRunner":
-        """Load the inference model without constructing the training task."""
+        """Build a translator from a training checkpoint for use in evaluation."""
         model = load_translation_model(path)
 
         return cls(model=model, batch_size=batch_size, device=device)
@@ -38,6 +42,10 @@ class TranslationRunner:
     def translate(
         self, images: Float32[Tensor, "n 1 h w"], *, direction: Direction, seed: int
     ) -> Float32[Tensor, "n 1 h w"]:
+        """Translate normalized grayscale images and return them on the CPU in input order.
+
+        The seed controls random sampling across the entire call, including all batches.
+        """
         if direction not in self.directions:
             raise ValueError(f"Translator does not support {direction}")
 

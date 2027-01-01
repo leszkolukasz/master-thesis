@@ -14,7 +14,7 @@ from src.schema.data import DatasetConfig
 
 
 class ExperimentalMetadata(BaseModel):
-    """Validate one PLB detection exported by the team's data_summary notebook."""
+    """One TEM crop, its physical scale and the micrograph it came from."""
 
     model_config = ConfigDict(frozen=True, allow_inf_nan=False, str_strip_whitespace=True)
 
@@ -34,12 +34,12 @@ class ExperimentalMetadata(BaseModel):
 
     @property
     def short_side_nm(self) -> float:
-        """Return the largest square field that fits without padding."""
+        """Return the side length in nm of the largest square that fits inside the crop."""
         return min(self.width, self.height) / self.pixels_per_nm
 
 
 class BackgroundMetadata(BaseModel):
-    """Describe a TEM background from one of the merged PLB exports."""
+    """The source collection and physical scale of a TEM background image."""
 
     model_config = ConfigDict(frozen=True, allow_inf_nan=False, str_strip_whitespace=True)
 
@@ -73,17 +73,16 @@ def _read_source(directory: Path, record: ExperimentalMetadata | BackgroundMetad
 def read_experimental_records(
     dataset: DatasetConfig, min_size_nm: float
 ) -> list[ExperimentalMetadata]:
-    """Validate all TEM metadata and keep crops that fit the physical field of view."""
+    """Read TEM crop metadata and keep crops at least min_size_nm wide and tall."""
     records = _read_records(dataset.root / dataset.experimental_metadata, ExperimentalMetadata)
     return [record for record in records if record.short_side_nm >= min_size_nm]
 
 
 def read_background_records(dataset: DatasetConfig, min_size_nm: float) -> list[BackgroundMetadata]:
-    """Keep the first eligible copy of each grayscale background in CSV order.
+    """Find unique TEM backgrounds large enough for the requested field of view.
 
-    Deduplicate based on pixel hash. Keep images that fit the physical field of view.
-    Use decoded sizes because the merged PLB export swaps the dimensions of two files
-    with the same original filename.
+    Measure the decoded images because the exported dimensions can be wrong.
+    For identical grayscale images, keep the first eligible entry in CSV order.
     """
     directory = dataset.root / dataset.background_images
     records = _read_records(dataset.root / dataset.background_metadata, BackgroundMetadata)
@@ -111,9 +110,10 @@ def read_background_records(dataset: DatasetConfig, min_size_nm: float) -> list[
 
 
 class ExperimentalDataset(Dataset[ExperimentalSample]):
-    """Read selected TEM crops in record order.
+    """Load a grayscale TEM crop and return it with its source micrograph ID.
 
-    Filtering happen in read_experimental_records before sampling.
+    Use read_experimental_records to filter crops by size. The supplied transform
+    controls rescaling, cropping and normalization when each image is read.
     """
 
     def __init__(
@@ -130,7 +130,7 @@ class ExperimentalDataset(Dataset[ExperimentalSample]):
         return self.sample(index)
 
     def sample(self, index: int, *, augmentation_seed: int | None = None) -> ExperimentalSample:
-        """Read a sample with an optional per-draw seed for training crops."""
+        """Load one TEM crop. Pass augmentation_seed to reproduce its random transform."""
         record = self.records[index]
         source = _read_source(self.directory, record)
         tensor = self.transform(source._replace(augmentation_seed=augmentation_seed))
@@ -138,9 +138,9 @@ class ExperimentalDataset(Dataset[ExperimentalSample]):
 
 
 class BackgroundDataset(Dataset[BackgroundSample]):
-    """Read selected TEM crops in record order.
+    """Load and transform grayscale TEM backgrounds for use in image comparisons.
 
-    Filtering and deduplication happen in read_background_records before sampling.
+    Pass the filtered, deduplicated records from read_background_records.
     """
 
     def __init__(

@@ -34,7 +34,7 @@ def _flatten(params: dict[str, Any], prefix: str = "") -> dict[str, str]:
 
 
 def _tag_map(tags: Sequence[str] | None) -> dict[str, str]:
-    """Split ``key:value`` tags into pairs; plain tags become ``"true"`` entries."""
+    """Convert labels and key:value pairs to MLflow tags."""
     pairs: dict[str, str] = {}
     for tag in tags or ():
         key, separator, value = tag.partition(":")
@@ -43,19 +43,16 @@ def _tag_map(tags: Sequence[str] | None) -> dict[str, str]:
 
 
 class MLFlowTracker:
-    """Record a run in MLflow, flattening nested hyperparameters into dotted keys.
-
-    The constructor selects the experiment and starts the run, so every following log call
-    targets that run.
+    """Start or resume an MLflow run to record parameters, metrics and artifacts.
 
     Args:
-        experiment_name: MLflow experiment the run is filed under.
-        tracking_uri: Tracking server to use; ``None`` keeps MLflow's configured default.
-        run_name: Display name of the run; MLflow generates one when omitted.
-        tags: Tag names, each recorded with the value ``"true"``.
-        group: Sweep name stored as the ``sweep_group`` tag; ``None`` omits it.
-        group_description: Optional description stored as the ``sweep_description`` tag.
-        resume_id: Existing MLflow run id to continue; ``None`` starts a new run.
+        experiment_name: Experiment that groups related runs.
+        tracking_uri: MLflow server or local database to use.
+        run_name: Optional display name for a new run.
+        tags: Labels in key:value format. A plain label gets the value "true".
+        group: Name shared by runs in a sweep.
+        group_description: What the sweep compares.
+        resume_id: ID of an existing run to continue.
     """
 
     def __init__(

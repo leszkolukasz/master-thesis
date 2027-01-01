@@ -1,4 +1,4 @@
-"""Freeze TEM assignments by source micrograph and SPIRE assignments by directory."""
+"""Save and reload the same training, validation and test splits across experiments."""
 
 import csv
 import hashlib
@@ -29,13 +29,15 @@ type ExperimentalSplits = dict[Split, list[ExperimentalMetadata]]
 
 
 class SyntheticSource(BaseModel):
+    """The SPIRE directory assigned to one split and the metadata used to verify it."""
+
     directory: Path
     samples: PositiveInt
     metadata_sha256: str
 
 
 class ImageSplitManifest(BaseModel):
-    """Describe the requested split and the actual image counts after filtering."""
+    """Split proportions, image counts and checksums for a collection of TEM images."""
 
     target_ratios: SplitRatios
     image_counts: dict[Split, PositiveInt]
@@ -44,7 +46,7 @@ class ImageSplitManifest(BaseModel):
 
 
 class Manifest(BaseModel):
-    """Freeze each dataset's partition independently of its location on disk."""
+    """A record of which data belongs to each split, independent of the dataset root."""
 
     name: str
     seed: int
@@ -62,8 +64,11 @@ class Manifest(BaseModel):
 def split_experimental(
     records: list[ExperimentalMetadata], ratios: SplitRatios, seed: int
 ) -> ExperimentalSplits:
-    """Split data making sure there is no data leakage by keeping PLB crops from the same
-    source image in the same split."""
+    """Divide TEM crops into training, validation and test sets by source micrograph.
+
+    The requested proportions are approximate because all crops from a micrograph
+    stay together.
+    """
 
     crops_per_micrograph = Counter(record.raw_png for record in records)
     micrographs = sorted(crops_per_micrograph)
@@ -106,7 +111,7 @@ def split_experimental(
 def split_backgrounds(
     records: list[BackgroundMetadata], ratios: SplitRatios, seed: int
 ) -> BackgroundSplits:
-    """Shuffle unique backgrounds independently of TEM, keeping all splits nonempty."""
+    """Randomly split unique backgrounds independently of the experimental crops."""
     if len(records) < 3:
         raise ValueError("Need at least three distinct backgrounds")
 
@@ -164,13 +169,15 @@ def save_manifest(
     background_records: list[BackgroundMetadata],
     synthetic_sample_counts: dict[Path, int],
 ) -> Path:
-    """Publish a complete manifest atomically. Reuse an existing version only if identical.
+    """Save the split assignments for all three datasets and return the manifest directory.
+
+    An identical manifest can be reused. Choose a new name if the data or splits change.
 
     Args:
-        config: Preparation settings and input and output paths.
-        experimental_records: Eligible TEM crops before grouping by source micrograph.
-        background_records: Unique backgrounds passing the physical size filter.
-        synthetic_sample_counts: Number of projections per SPIRE directory relative to dataset.root.
+        config: Split settings and paths for the source data and manifest.
+        experimental_records: TEM crops that meet the size requirement.
+        background_records: Unique backgrounds that meet the size requirement.
+        synthetic_sample_counts: Counts by SPIRE directory relative to dataset.root.
     """
     settings = config.manifest
     directory = config.manifest_directory
@@ -242,7 +249,7 @@ def _load_splits[T: (ExperimentalMetadata, BackgroundMetadata)](
     records: list[T],
     serialize: Callable[[dict[Split, list[T]]], bytes],
 ) -> dict[Split, list[T]]:
-    """Restore CSV order and verify each eligible image occurs exactly once."""
+    """Restore the saved splits and check that each eligible image appears exactly once."""
     content = path.read_bytes()
     if hashlib.sha256(content).hexdigest() != manifest.split_csv_sha256:
         raise ValueError(f"{path.name} checksum mismatch")
@@ -269,7 +276,7 @@ def _load_splits[T: (ExperimentalMetadata, BackgroundMetadata)](
 
 
 def load_experimental_splits(directory: Path, dataset: DatasetConfig) -> ExperimentalSplits:
-    """Load TEM crops and reject micrographs shared between splits."""
+    """Load the saved TEM splits and reject any overlap between source micrographs."""
     manifest = Manifest.load(directory)
     splits = _load_splits(
         directory / "experimental.csv",
@@ -287,7 +294,7 @@ def load_experimental_splits(directory: Path, dataset: DatasetConfig) -> Experim
 
 
 def load_background_splits(directory: Path, dataset: DatasetConfig) -> BackgroundSplits:
-    """Restore background order without assuming a link to TEM crops."""
+    """Load the saved background splits in their original order."""
     manifest = Manifest.load(directory)
     return _load_splits(
         directory / "backgrounds.csv",
@@ -300,7 +307,7 @@ def load_background_splits(directory: Path, dataset: DatasetConfig) -> Backgroun
 def load_synthetic_dataset(
     manifest: Manifest, *, root: Path, split: Split, transform: Transform
 ) -> SyntheticDataset:
-    """Verify the SPIRE source and its size before sampling."""
+    """Open the SPIRE dataset for a split and check it against the saved manifest."""
     source = manifest.synthetic[split]
     directory = root / source.directory
     metadata_digest = file_sha256(directory / "metadata.json")

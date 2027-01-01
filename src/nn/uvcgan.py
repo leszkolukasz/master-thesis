@@ -35,7 +35,7 @@ class UVCGAN(TranslationModel):
     def translate_batch(
         self, images: Float32[Tensor, "n 1 h w"], *, direction: Direction, rng: torch.Generator
     ) -> Float32[Tensor, "n 1 h w"]:
-        """UVCGAN is deterministic after initialization, so it needs no sampling noise."""
+        """Translate SPIRE images to TEM in the forward direction or TEM to SPIRE in reverse."""
         model = self.synthetic_to_tem if direction == "forward" else self.tem_to_synthetic
         if tuple(images.shape[1:]) != tuple(model.image_shape):
             raise ValueError(f"UVCGAN expects {model.image_shape}, got {images.shape[1:]}")

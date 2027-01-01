@@ -1,3 +1,5 @@
+"""Check the PLB data and save the splits that training and evaluation will share."""
+
 from pathlib import Path
 
 import hydra

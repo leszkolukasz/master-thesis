@@ -1,4 +1,4 @@
-"""Run a configured evaluation on a frozen manifest split."""
+"""Compare image sets on a validation or test split without training a model."""
 
 from pathlib import Path
 
@@ -6,12 +6,10 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from loguru import logger
 from omegaconf import DictConfig
-from torchvision.transforms.functional import to_pil_image
-from torchvision.utils import make_grid
 
 from external.PLB.evaluation.src.plbevaluation.evaluator import EvaluationResult
 from src.evaluation.pipeline import load_runner_from_checkpoint, prepare_evaluation
-from src.evaluation.reporting import log_results
+from src.evaluation.reporting import log_results, preview_grid
 from src.schema import EvaluateConfig, register_configs
 from src.tracking.metadata import configure_tracker_group, log_run_metadata
 from src.tracking.protocol import ExperimentTracker, RunStatus
@@ -48,7 +46,7 @@ def main(cfg: DictConfig) -> None:
 def run_evaluation(
     config: EvaluateConfig, *, tracker: ExperimentTracker, artifacts_dir: Path
 ) -> list[EvaluationResult]:
-    """Run the experiment and publish its result table and comparison plots."""
+    """Compare the selected image sets, save the results and return all scores."""
     logger.info("Evaluating {} on the {} split", config.manifest_name, config.split)
     log_run_metadata(config, tracker=tracker)
 
@@ -67,17 +65,12 @@ def run_evaluation(
             logger.info("{} contains {} images", name, len(samples.images))
 
         if config.preview_images_per_set and tracker.run_id is not None:
-            columns = min(
-                config.preview_images_per_set, *(len(s.images) for s in output.image_sets.values())
+            rows = list(output.image_sets)
+            preview = preview_grid(
+                output.image_sets, rows=rows, num_samples=config.preview_images_per_set
             )
-            images = [
-                image
-                for samples in output.image_sets.values()
-                for image in samples.images[:columns]
-            ]
-            preview = make_grid(images, nrow=columns)
-            tracker.log_hyperparams({"preview/rows": list(output.image_sets)})
-            tracker.log_image(to_pil_image(preview), name="preview")
+            tracker.log_hyperparams({"preview/rows": rows})
+            tracker.log_image(preview, name="preview")
 
     log_results(output.results, tracker=tracker, artifacts_dir=artifacts_dir)
     return output.results

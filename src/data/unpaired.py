@@ -22,14 +22,17 @@ from src.utils.seeding import derive_seed
 
 
 class UnpairedBatch(NamedTuple):
-    """Independent grayscale batches in [0, 1]. Matching indices imply no correspondence."""
+    """A batch of SPIRE projections and unrelated TEM crops, both scaled to [0, 1]."""
 
     synthetic: Float32[Tensor, "batch 1 h w"]
     experimental: Float32[Tensor, "batch 1 h w"]
 
 
 class UnpairedImages(Dataset[UnpairedBatch]):
-    """Draw independent permutations, reshuffling each domain when exhausted."""
+    """Draw synthetic and experimental images independently for unpaired training.
+
+    Images at the same index do not represent the same specimen.
+    """
 
     def __init__(
         self,
@@ -71,7 +74,11 @@ class UnpairedImages(Dataset[UnpairedBatch]):
 
 
 class UnpairedDataModule(LightningDataModule):
-    """Refresh training permutations each epoch and keep validation crops fixed."""
+    """Build training and validation batches from the splits in a PLB manifest.
+
+    Training reshuffles both datasets each epoch. Validation uses the same
+    images and center crops so scores can be compared across epochs.
+    """
 
     def __init__(self, config: TrainConfig) -> None:
         super().__init__()

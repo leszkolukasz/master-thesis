@@ -12,19 +12,16 @@ WandbMode = Literal["online", "offline", "disabled", "shared"]
 
 
 class WandbTracker:
-    """Record a run in Weights & Biases.
-
-    The constructor starts the W&B run immediately, so a tracker built before training
-    records a run even when training later fails.
+    """Start or resume a Weights & Biases run to record metrics, images and files.
 
     Args:
         project: W&B project that collects the run.
-        run_name: Display name of the run; W&B generates one when omitted.
-        tags: Tags attached to the run.
-        group: Sweep name that groups trials in the W&B UI; ``None`` leaves the run alone.
-        group_description: Optional run notes describing the sweep group.
-        resume_id: Existing run id to continue; ``None`` starts a new run.
-        mode: W&B mode; ``None`` keeps the default from W&B's environment settings.
+        run_name: Optional display name for a new run.
+        tags: Labels for finding related runs.
+        group: Name shared by runs in a sweep.
+        group_description: Notes describing what the sweep compares.
+        resume_id: ID of an existing run to continue.
+        mode: Override the W&B environment settings for this run.
     """
 
     def __init__(
@@ -62,7 +59,7 @@ class WandbTracker:
         self._run.config.update(params, allow_val_change=True)
 
     def log_image(self, image: Image.Image, *, name: str, step: int | None = None) -> None:
-        """Record an image directly in the run history."""
+        """Log a standalone image or include a preview with the next metrics for the same step."""
         data = {name: wandb.Image(image)}
         if step is None:
             self._run.log(data)

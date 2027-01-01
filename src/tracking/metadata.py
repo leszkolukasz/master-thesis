@@ -1,4 +1,4 @@
-"""Record experiment configuration and repository provenance through a tracker."""
+"""Record the configuration, data and code version behind an experiment."""
 
 from dataclasses import asdict
 from pathlib import Path
@@ -14,7 +14,7 @@ PLB_REPOSITORY = Path("external/PLB")
 
 
 def configure_tracker_group(tracker: TrackerConfig) -> None:
-    """Infer the Hydra multirun group for fresh runs without an explicit group."""
+    """Group new runs from the same Hydra sweep unless the user supplied a group."""
     if tracker.resume_id is None and tracker.group is None:
         tracker.group = multirun_group()
 
@@ -22,7 +22,7 @@ def configure_tracker_group(tracker: TrackerConfig) -> None:
 def log_run_metadata(
     config: BaseConfig, *, tracker: ExperimentTracker, plb_repository: Path = PLB_REPOSITORY
 ) -> str:
-    """Log the resolved config, manifest digest and Git state, returning the digest."""
+    """Record the run settings and Git revisions and return the logged manifest digest."""
     digest = file_sha256(config.manifest_directory / "metadata.json")
     params = asdict(config)
     params.update(

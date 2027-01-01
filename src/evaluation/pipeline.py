@@ -1,4 +1,4 @@
-"""Construct PLB evaluation components from a composed Hydra experiment."""
+"""Run the same image comparisons during validation, testing and standalone evaluation."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -30,7 +30,7 @@ from src.utils.seeding import derive_seed
 def build_evaluator(
     config: EvaluationConfig, comparisons: dict[str, TwoSampleEvaluationConfig]
 ) -> Evaluator:
-    """Instantiate each selected metric and its kernel once across comparisons."""
+    """Build a PLB evaluator for the requested comparisons and their metrics."""
     evaluations = {
         name: TwoSampleEvaluation(
             reference=spec.reference, candidates=spec.candidates, metrics=spec.metrics
@@ -52,7 +52,7 @@ def build_evaluator(
 
 
 def load_runner_from_checkpoint(config: EvaluateConfig) -> TranslationRunner | None:
-    """Load the standalone evaluation checkpoint once for all translated image sets."""
+    """Load the translator for standalone evaluation, or return None for runs without one."""
     checkpoint = config.checkpoint
     if checkpoint.path is None and checkpoint.run_id is None:
         return None
@@ -74,7 +74,7 @@ def build_feature_cache(
     comparisons: dict[str, TwoSampleEvaluationConfig],
     fixed_sets: Mapping[str, ImageSet],
 ) -> FeatureCache:
-    """Load only requested encoders and keep generator outputs out of the fixed cache."""
+    """Prepare the requested extractors so comparisons can share image embeddings."""
     selected = {name for evaluation in comparisons.values() for name in evaluation.metrics}
     extractors = {
         name: typed_instantiate[Extractor](spec)
@@ -91,14 +91,18 @@ def build_feature_cache(
 
 @dataclass(frozen=True)
 class EvaluationOutput:
-    """Scores and the exact images used to compute them, available for preview."""
+    """Comparison scores and the image sets available for previews."""
 
     results: list[EvaluationResult]
     image_sets: dict[str, ImageSet]
 
 
 class ModelEvaluator:
-    """Cache fixed inputs and recompute derived sets for each model evaluation."""
+    """Compare image sets using the current model and a fixed sample of input images.
+
+    Reuse this evaluator across epochs to keep the inputs and their embeddings
+    fixed while scoring fresh translations.
+    """
 
     def __init__(
         self,
@@ -123,6 +127,7 @@ class ModelEvaluator:
 
     def evaluate(self) -> EvaluationOutput:
         # Needs to be rederived as model's weights have changed.
+        """Run the comparisons and return the scores together with the images used."""
         derived = derive_image_sets(
             self.inputs.image_sets,
             graph=self.graph,
@@ -144,7 +149,7 @@ def prepare_evaluation(
     comparisons: dict[str, TwoSampleEvaluationConfig],
     translator: TranslationRunner | None = None,
 ) -> ModelEvaluator:
-    """Sample a manifest partition once for standalone, validation or test evaluation."""
+    """Sample a dataset split and prepare an evaluator for the requested comparisons."""
     inputs = sample_image_sets(
         config,
         manifest_directory=config.manifest_directory,

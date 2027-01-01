@@ -1,4 +1,4 @@
-"""Restore inference weights independently of optimizers and auxiliary networks."""
+"""Save checkpoints by run and reuse trained weights for inference or initialization."""
 
 from pathlib import Path
 
@@ -12,7 +12,7 @@ from src.utils.seeding import seeded
 
 
 def load_model(path: Path) -> nn.Module:
-    """Restore weights from a trusted checkpoint."""
+    """Rebuild the inference model and load its weights from a trusted training checkpoint."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     model_config = dict(checkpoint["model_config"])
     model_config.pop("seed", None)  # Legacy UVCGAN checkpoints included initialization seeds.
@@ -30,7 +30,7 @@ def load_model(path: Path) -> nn.Module:
 def load_translation_model(
     path: Path | None = None, *, run_id: str | None = None, checkpoint_root: Path | None = None
 ) -> TranslationModel:
-    """Load translation model by run id or checkpoint path."""
+    """Load a translator from a path or the best local checkpoint for a run ID."""
     if (path is None) == (run_id is None):
         raise ValueError("Provide exactly one of path or run_id")
 
@@ -50,7 +50,11 @@ def load_translation_model(
 def initialize_weights_from_donor(
     model: nn.Module, initialization: dict[str, InitializationConfig]
 ) -> None:
-    """Copy compatible weights by module path. An empty path denotes the whole model."""
+    """Initialize selected parts of a model with weights from previous runs.
+
+    Each entry maps a target module to a checkpoint and source module.
+    An empty module path selects the whole model.
+    """
     for target, source in initialization.items():
         donor = load_model(source.checkpoint).get_submodule(source.source_module)
         model.get_submodule(target).load_state_dict(donor.state_dict(), strict=True)
@@ -59,11 +63,10 @@ def initialize_weights_from_donor(
 def checkpoint_directory(
     root: Path, *, run_id: str | None, hydra_output_dir: Path, resume_from: Path | None
 ) -> Path:
-    """Return checkpoint directory.
+    """Choose where to save the best and latest checkpoints for a training run.
 
-    Each hydra run creates new output directory so resuming training would scatter
-    checkpoints across directories. We want to keep them in one place per `run_id`
-    which will also allow for easy checkpoint loading by `run_id`.
+    Tracked runs use their run ID. Untracked runs use the Hydra output directory.
+    Resuming keeps both checkpoints in the original directory.
     """
 
     if run_id is None:

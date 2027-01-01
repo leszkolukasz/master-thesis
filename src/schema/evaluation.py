@@ -63,6 +63,8 @@ class MMDConfig(MetricConfig):
 
 @dataclass
 class TwoSampleEvaluationConfig:
+    """Compare several image sets against one reference using a list of metrics per extractor."""
+
     type: Literal["two_sample"] = MISSING
     reference: str = MISSING
     candidates: list[str] = MISSING
@@ -71,7 +73,7 @@ class TwoSampleEvaluationConfig:
 
 @dataclass
 class TwoSampleValidationConfig:
-    """Define one named score for the tracker and checkpoint monitor."""
+    """Compare one candidate with a reference to track a single score across epochs."""
 
     type: Literal["two_sample"] = MISSING
     reference: str = MISSING
@@ -105,6 +107,7 @@ class EvaluationConfig:
             raise ValueError("Expected positive batch size")
 
     def validate_comparisons(self, comparisons: dict[str, TwoSampleEvaluationConfig]) -> None:
+        """Check that every comparison names available image sets, extractors and metrics."""
         image_sets = self.image_sets.sampled.keys() | self.image_sets.derived.keys()
         for name, evaluation in comparisons.items():
             for image_set in [evaluation.reference, *evaluation.candidates]:
