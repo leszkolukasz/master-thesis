@@ -100,7 +100,7 @@ Pass `last.ckpt` to `train.resume_from` and keep the original training seed and 
 the command below trains for 8 more.
 
 ```bash
-just train train.resume_from=checkpoints/RUN_ID/last.ckpt train.max_epochs=20
+just train train.resume_from=artifacts/checkpoints/RUN_ID/last.ckpt train.max_epochs=20
 ```
 
 ### Initializing from pretrained weights
@@ -110,7 +110,7 @@ This example initializes only the forward generator in UVCGAN.
 
 ```bash
 just train task=uvcgan_train +initialization@initialization.synthetic_to_tem=module \
-  initialization.synthetic_to_tem.checkpoint=checkpoints/RUN_ID/best.ckpt \
+  initialization.synthetic_to_tem.checkpoint=artifacts/checkpoints/RUN_ID/best.ckpt \
   initialization.synthetic_to_tem.source_module=synthetic_to_tem
 ```
 
@@ -143,7 +143,7 @@ Include the translated set (`generated` here) and provide a local run ID or chec
 just evaluate checkpoint.run_id=RUN_ID \
   'comparisons.realism.candidates=[real,synthetic,generated]'
 
-just evaluate checkpoint.path=checkpoints/RUN_ID/best.ckpt split=test \
+just evaluate checkpoint.path=artifacts/checkpoints/RUN_ID/best.ckpt split=test \
   'comparisons.realism.candidates=[real,synthetic,generated]'
 ```
 
@@ -151,7 +151,8 @@ See [Evaluation](docs/ARCHITECTURE.md#evaluation) for custom image sets and comp
 
 ## Outputs
 
-Hydra saves the config and logs in the run directory.
+Local runs share one directory, `artifacts/`. Set `storage.artifacts` to change it.
+Hydra saves each run under `outputs/` and sweeps under `multirun/` within that directory.
 Test and standalone evaluation write scores to `artifacts/results.csv` there.
 
 Training saves `best.ckpt` and `last.ckpt` under `${storage.checkpoints}/<run_id>/`.
@@ -161,7 +162,7 @@ The tracker stores training curves, image previews and comparison plots.
 Open the local MLflow UI with
 
 ```bash
-uv run mlflow ui --backend-store-uri sqlite:///mlflow.db
+uv run mlflow ui --backend-store-uri sqlite:///artifacts/mlflow.db --default-artifact-root "$(pwd)/artifacts/mlruns"
 ```
 
 ## Development

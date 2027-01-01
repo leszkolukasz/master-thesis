@@ -1,0 +1,563 @@
+filename,split,pixels_per_nm,width,height
+flu_1_0_40kx_22 [1].png,train,0.853,426,426
+ccr2_v2_15kx_07_(1)_2.png,train,0.31,148,140
+08_WTara_1_0_b_40kx__(1)_2.png,train,0.853,280,280
+52_WTara1_0_SA_30kx_(1)_6.png,train,0.633,501,390
+chl_1_0_40kx_19_(1)_2.png,train,0.853,519,402
+100_oat_ETIO_twoweeks_30kx [1]_3.png,train,0.633,384,736
+126_oat_ETIO_twoweeks_30kx [1]_3.png,train,0.633,480,332
+aba_1_0_40kx_14 [1].png,train,0.853,300,504
+120_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+05_3.png,train,1.276,576,892
+chl_1_0_40kx_5 [1].png,train,0.853,427,427
+aba_1_0_40kx_14 [1]_3.png,train,0.853,312,210
+37_WTara1_0_SA_30kx [1]_3.png,train,0.633,375,303
+EU_Lb_1_0_30kx_18 [1].png,train,0.633,676,312
+21_WTara1_0_SA_60kx_(1)_3.png,train,1.298,945,303
+12_WTara_1_0_b_40kx_ [1].png,train,0.853,427,427
+14_WTara1_0_SA_60kx_(1).png,train,1.298,360,756
+ccr2_v2_40kx_10_(1)_3.png,train,0.853,308,520
+16_oat_ETIO_1week_12kx_(1)_2.png,train,0.248,171,135
+110_oat_ETIO_twoweeks_80kx_(1).png,train,1.748,874,874
+Col2_1_0_30kx_40 [1]_3.png,train,0.633,336,344
+pif_1_0_30kx_16_(1).png,train,0.633,317,317
+21_WTara1_0_SA_60kx_(1)_4.png,train,1.298,570,612
+64_WTara1_0_SA_30kx [1].png,train,0.633,296,976
+07_4.png,train,0.849,536,424
+30_oat_ETIO_1week_30kx [1]_3.png,train,0.633,528,456
+00_WTara_1_0_b_40kx_ [1].png,train,0.853,344,320
+Col2_1_0_40kx_5 [1].png,train,0.853,427,427
+aba_1_0_40kx_13_(1)_2.png,train,0.853,507,345
+30_oat_ETIO_1week_30kx [1]_2.png,train,0.633,588,336
+100_oat_ETIO_twoweeks_30kx [1]_2.png,train,0.633,324,796
+_6 [1]_2.png,train,1.062,328,272
+ccr2_v2_30kx_16 [1].png,train,0.633,432,352
+m1_0_40kx_6 [1].png,train,0.853,427,427
+05_WTara_1_0_b_40kx__(1).png,train,0.853,308,324
+ler0_0h_epon_40kx_11 [1].png,train,0.853,427,427
+83_oat_ETIO_twoweeks_30kx [1]_3.png,train,0.633,592,236
+pif1_0_40kx7 [1].png,train,0.853,427,427
+_5 [1]_2.png,train,0.53,240,156
+19_WTara_1_0_b_40kx__(1).png,train,0.853,462,393
+9_WTara1_0_SA_50kx_(1)_4.png,train,1.076,436,520
+156_oat_ETIO_l_oneweek_30kx_(1).png,train,0.633,424,312
+20_WTara1_0_SA_30kx_(1).png,train,0.633,317,317
+Col2_1_0_30kx_40 [1].png,train,0.633,317,317
+Col1_1_0_50kx_27 [1].png,train,1.076,538,538
+aba_1_0_40kx_6 [1]_2.png,train,0.853,671,334
+szl_1_0_30kx_06_(1).png,train,0.633,316,316
+chl_1_0_30kx_14_(1).png,train,0.633,317,317
+03_WTara_1_0_b_40kx__(1)(1).png,train,0.853,427,427
+13SOE6_1_etio_60kx.png,train,1.298,968,748
+22_WTara1_0_SA_80kx_(1).png,train,1.748,1374,918
+chl_1_0_30kx_3_(1).png,train,0.633,317,317
+127_oat_ETIO_twoweeks_60kx_(1).png,train,1.298,649,649
+chl_1_0_30kx_3 [1].png,train,0.633,317,317
+87_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+11_WTara_1_0_b_30kx_ [1]_4.png,train,0.633,399,458
+pif_1_0_50kx_0_(1).png,train,1.076,538,538
+129_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+chl_1_0_40kx_9 [1].png,train,0.853,339,504
+125_oat_ETIO_twoweeks_15kx_(1).png,train,0.31,224,200
+ler0_0h_epon_40kx_5 [1].png,train,0.853,427,427
+03.png,train,0.636,312,252
+58_WTara1_0_SA_30kx_(1)_5.png,train,0.633,222,444
+14_oat_ETIO_1week_60kx_(1).png,train,1.298,908,1960
+ara_etio_5D_ 40kx_09 [1].png,train,0.853,426,426
+57_oat_ETIO_1week_30kx_(1).png,train,0.633,317,317
+f0_1_10.png,train,0.619,310,310
+148_oat_ETIO_l_twoweeks_30kx [1].png,train,0.633,317,317
+ZS_L_1_0_40kx_45 [1].png,train,0.853,427,427
+col0_1_1_25kx_1_(1).png,train,0.522,261,261
+86_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+ccr2_v2_30kx_05 [1]_3.png,train,0.633,484,160
+pif_1_0_60kx_6_(1).png,train,1.298,649,649
+18_WTara_1_0_b_40kx__(1).png,train,0.853,427,427
+chl_1_0_40kx_17_(1).png,train,0.853,427,427
+aba_1_0_40kx_5 [1]_2.png,train,0.853,258,351
+141_oat_ETIO_l_twoweeks_15kx_(1).png,train,0.31,155,155
+chl_1_0_40kx_7_(1).png,train,0.853,612,543
+ccr_1_0_40kx_9 [1]_x.png,train,0.853,756,372
+aba_1_0_40kx_1 [1]_2.png,train,0.853,312,388
+47_oat_ETIO_1week_12kx_(1).png,train,0.248,124,124
+76_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+23_WTara_1_0_b_40kx__(1).png,train,0.853,427,427
+col0_1_0_15kx_11_(1)_2.png,train,0.31,305,362
+ccr_1_0_40kx_14_(1).png,train,0.853,324,438
+ccr_1_0_40kx_18_(1).png,train,0.853,363,444
+Col1_1_1_40kx_34 [1].png,train,0.853,427,427
+flu_1_0_30kx_03 [1]_3.png,train,0.633,400,324
+09_WTara_1_0_b_60kx__(1)_3.png,train,1.298,260,324
+34_WTara1_0_SA_30kx [1]_3.png,train,0.633,356,340
+pif_1_0_25kx_18_(1).png,train,0.522,261,261
+130_oat_ETIO_twoweeks_12kx_(1).png,train,0.248,124,124
+Col2_1_0_30kx_6 [1]_3.png,train,0.633,528,488
+ccr_1_0_40kx_11_(1).png,train,0.853,456,543
+Col1_1_0_50kx_14 [1].png,train,1.076,538,538
+08_WTara_1_0_b_40kx__(1)_3.png,train,0.853,392,512
+m1_0_50kx_19 [1].png,train,1.076,538,538
+06_2.png,train,0.636,372,408
+ccr_1_0_40kx_13_(1)_2.png,train,0.853,429,312
+43_oat_ETIO_1week_30kx [1].png,train,0.633,237,231
+53_WTara1_0_SA_30kx [1]_2.png,train,0.633,300,228
+flu_1_0_30kx_03 [1].png,train,0.633,292,512
+19_oat_ETIO_1week_30kx [1]_2.png,train,0.633,483,300
+150_oat_ETIO_l_twoweeks_15kx_(1)_3.png,train,0.31,288,168
+15_oat_ETIO_1week_50kx_(1).png,train,1.076,538,538
+ccr_1_0_40kx_9 [1]_3.png,train,0.853,444,444
+flu_1_0_30kx_06 [1].png,train,0.633,316,316
+3_oat_ETIO_1week_30kx [1].png,train,0.633,317,317
+116_oat_ETIO_twoweeks_30kx_(1)_2.png,train,0.633,436,348
+17_WTara1_0_SA_60kx_(1).png,train,1.298,649,649
+Col2_1_0_30kx_6 [1]_x.png,train,0.633,636,352
+14_WTara1_0_SA_60kx_(1)_3.png,train,1.298,652,1124
+ccr2_v2_15kx_07_(1).png,train,0.31,186,200
+132_oat_ETIO_twoweeks_40kx [1].png,train,0.853,427,427
+m1_0_30kx_10 [1].png,train,0.633,317,317
+05_WTara_1_0_b_40kx__(1)_2.png,train,0.853,440,708
+52_WTara1_0_SA_30kx_(1)_5.png,train,0.633,654,252
+szl_1_0_15kx_21_(1).png,train,0.31,155,155
+EU_Lb_1_0_30kx_1 [1]_2.png,train,0.633,380,444
+n6363_1_0_25kx_00_(1).png,train,0.522,262,262
+24_WTara1_0_SA_30kx [1].png,train,0.633,332,244
+chl_1_0_30kx_3_(1)_3.png,train,0.633,317,317
+ccr2_v2_40kx_10_(1).png,train,0.853,333,366
+col0_1_0_40kx_5_(1).png,train,0.853,486,429
+73_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+3_WTara1_0_SA_60kx [1].png,train,1.298,649,649
+2_WTara1_0_SA_60kx_(1)_3.png,train,1.298,252,444
+lut5_1_0_50kx_0_(1).png,train,1.076,538,538
+_5 [1]_3.png,train,0.53,284,216
+04SOE6_3_etio_40kx.png,train,0.856,408,240
+ccr2_v2_30kx_15 [1]_2.png,train,0.633,288,284
+chl_1_0_40kx_1 [1].png,train,0.853,428,428
+ccr2_v2_30kx_15 [1]_4.png,train,0.633,396,256
+52_WTara1_0_SA_30kx_(1)_4.png,train,0.633,576,471
+83_oat_ETIO_twoweeks_30kx [1]_2.png,train,0.633,288,328
+flu_1_0_30kx_05_(1).png,train,0.633,317,317
+122_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+109_oat_ETIO_twoweeks_60kx_(1).png,train,1.298,649,649
+aba_1_0_40kx_13_(1)_3.png,train,0.853,652,422
+52_WTara1_0_SA_30kx_(1)_8.png,train,0.633,339,426
+09SOE6_3_etio_30kx_2.png,train,0.633,417,657
+chl_1_0_40kx_17 [1].png,train,0.853,427,427
+13_WTara1_0_SA_8kx_(1)_3.png,train,0.165,104,101
+szl_1_0_30kx_25_(1).png,train,0.633,316,316
+28_oat_ETIO_1week_80kx_(1).png,train,1.748,874,874
+szl_1_0_50kx_14_(1).png,train,1.076,537,537
+16_WTara1_0_SA_60kx_(1).png,train,1.298,649,649
+15_WTara1_0_SA_12kx_(1)_3.png,train,0.248,414,225
+col0_1_0_15kx_18_(1).png,train,0.31,148,226
+Col2_1_0_30kx_6 [1]_2.png,train,0.633,396,402
+57_WTara1_0_SA_30kx_(1)_3.png,train,0.633,405,258
+09SOE6_3_etio_30kx.png,train,0.633,380,608
+1_WTara1_0_SA_30kx_(1).png,train,0.633,436,516
+m1_0_40kx_9 [1].png,train,0.853,427,427
+23_WTara1_0_SA_30kx_(1)_6.png,train,0.633,456,315
+150_oat_ETIO_l_twoweeks_15kx_(1)_x.png,train,0.31,288,272
+50_WTara1_0_SA_30kx_(1)_x.png,train,0.633,330,645
+11_oat_ETIO_1week_12kx_(1)_2.png,train,0.248,155,163
+14SOE6_1_etio_60kx.png,train,1.298,1008,856
+aba_1_0_40kx_6 [1].png,train,0.853,492,465
+52_WTara1_0_SA_30kx_(1)_7.png,train,0.633,498,420
+26_oat_ETIO_1week_8kx_(1).png,train,0.174,78,97
+119_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+57_oat_ETIO_1week_30kx [1].png,train,0.633,317,317
+m1_0_40kx_5 [1].png,train,0.853,427,427
+aba_1_0_40kx_11_(1).png,train,0.853,405,375
+chl_1_0_20kx_16_(1).png,train,0.412,207,207
+54_oat_ETIO_1week_15kx_(1).png,train,0.31,157,157
+08_WTara_1_0_b_40kx__(1).png,train,0.853,688,284
+aba_1_0_40kx_11 [1]_3.png,train,0.853,372,519
+25_WTara1_0_SA_30kx_(1).png,train,0.633,317,317
+125_oat_ETIO_twoweeks_15kx_(1)_3.png,train,0.31,244,240
+7_oat_ETIO_1week_12kx_(1).png,train,0.248,124,124
+52_oat_ETIO_1week_30kx_(1).png,train,0.633,317,317
+113_oat_ETIO_twoweeks_15kx_(1)_3.png,train,0.31,155,155
+24_oat_ETIO_1week_60kx_(1)_2.png,train,1.298,570,461
+col0_1_0_15kx_10_(1)_3.png,train,0.31,148,251
+ccr2_v2_80kx_17_(1).png,train,1.748,873,873
+ccr_1_0_40kx_17_(1).png,train,0.853,427,427
+128_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+106_oat_ETIO_twoweeks_30kx [1]_x.png,train,0.633,408,616
+13_WTara_1_0_b_8kx__(1).png,train,0.165,83,83
+chl_1_0_20kx_16 [1].png,train,0.412,207,207
+col0_1_1_12kx_6_(1).png,train,0.248,124,124
+19_oat_ETIO_1week_30kx [1]_3.png,train,0.633,381,366
+pif_1_0_60kx_15_(1).png,train,1.298,649,649
+Col2_1_0_30kx_40 [1]_4.png,train,0.633,264,420
+aba_1_0_40kx_4_(1)_2.png,train,0.853,483,288
+79_oat_ETIO_twoweeks_30kx [1]_2.png,train,0.633,364,484
+pif1_0_25kx9 [1].png,train,0.522,261,261
+07_WTara_1_0_b_40kx_ [1].png,train,0.853,360,264
+ccr_1_0_40kx_9 [1]_2.png,train,0.853,408,352
+52_WTara1_0_SA_30kx_(1)_2.png,train,0.633,348,534
+ara_etio_6D_ 30kx_18 [1].png,train,0.633,452,404
+chl_1_0_40kx_17_(1)_4.png,train,0.853,447,735
+22_WTara_1_0_b_8kx__(1).png,train,0.165,83,83
+34_WTara1_0_SA_30kx [1].png,train,0.633,284,284
+col0_1_0_80kx_23_(1).png,train,1.748,874,874
+55_oat_ETIO_1week_40kx [1].png,train,0.853,400,300
+7_WTara1_0_SA_30kx_(1).png,train,0.633,396,300
+03_WTara_1_0_b_40kx__(1)_2.png,train,0.853,324,258
+74_oat_ETIO_twoweeks_30kx_(1)_3.png,train,0.633,628,460
+19_WTara_1_0_b_40kx__(1)_2.png,train,0.853,618,450
+szl_1_0_30kx_17_(1).png,train,0.633,316,316
+chl_1_0_40kx_17_(1)_x.png,train,0.853,555,492
+9_WTara1_0_SA_50kx_(1)_3.png,train,1.076,452,548
+col0_1_1_25kx_3_(1).png,train,0.522,261,261
+chl_1_0_40kx_19_(1)_3.png,train,0.853,567,396
+flu_1_0_30kx_09_(1)_4.png,train,0.633,296,448
+chl_1_0_40kx_11_(1).png,train,0.853,427,427
+96_oat_ETIO_twoweeks_15kx_(1).png,train,0.31,157,157
+chl_1_0_60kx_2_(1).png,train,1.298,649,649
+flu_1_0_30kx_07 [1].png,train,0.633,676,384
+157_oat_ETIO_l_oneweek_60kx_(1).png,train,1.298,649,649
+11_oat_ETIO_1week_12kx_(1)_3.png,train,0.248,99,172
+lut5_1_0_60kx_2_(1).png,train,1.298,649,649
+aba_1_0_40kx_6 [1]_3.png,train,0.853,511,363
+20_WTara_1_0_b_40kx__(1).png,train,0.853,427,427
+ccr_1_0_40kx_11_(1)_3.png,train,0.853,578,416
+09SOE6_1_etio_30kx.png,train,0.633,616,756
+74_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,604,644
+8_WTara1_0_SA_60kx [1]_2.png,train,1.298,732,664
+3_WTara1_0_SA_60kx [1]_4.png,train,1.298,474,450
+13_WTara1_0_SA_8kx_(1).png,train,0.165,160,149
+chl_1_0_40kx_19_(1).png,train,0.853,603,579
+52_oat_ETIO_1week_30kx [1].png,train,0.633,317,317
+10_oat_ETIO_1week_60kx_(1)_3.png,train,1.3,496,468
+Col2_1_0_40kx_32 [1].png,train,0.853,427,427
+41_WTara1_0_SA_40kx_(1)_2.png,train,0.853,417,273
+szl_1_0_15kx_02_(1).png,train,0.31,155,155
+aba_1_0_40kx_11 [1].png,train,0.853,630,399
+161_oat_ETIO_l_oneweek_20kx_(1).png,train,0.412,207,207
+ara_etio_5D_ 30kx_02 [1]_4.png,train,0.633,416,356
+58_WTara1_0_SA_30kx_(1).png,train,0.633,315,411
+chl_1_0_40kx_9 [1]_3.png,train,0.853,396,390
+15_WTara1_0_SA_12kx_(1).png,train,0.248,150,132
+8_WTara1_0_SA_60kx [1]_4.png,train,1.298,348,304
+Col2_1_0_30kx_40 [1]_x.png,train,0.633,316,452
+139_oat_ETIO_twoweeks_30kx [1].png,train,0.633,552,508
+aba_1_0_40kx_5 [1]_3.png,train,0.853,345,240
+18_WTara_1_0_b_40kx_ [1].png,train,0.853,427,427
+87_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+24_WTara1_0_SA_30kx [1]_3.png,train,0.633,416,292
+11_WTara_1_0_b_30kx_ [1]_3.png,train,0.633,230,272
+_6 [1]_4.png,train,1.062,420,284
+46_oat_ETIO_1week_30kx_(1).png,train,0.633,317,317
+139_oat_ETIO_twoweeks_30kx [1]_2.png,train,0.633,404,540
+2_oat_ETIO_1week_60kx_(1)_3.png,train,1.298,276,404
+aba_1_0_40kx_14 [1]_2.png,train,0.853,345,275
+24_oat_ETIO_1week_60kx_(1).png,train,1.298,615,444
+128_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+23_WTara1_0_SA_30kx_(1).png,train,0.633,375,342
+72_oat_ETIO_twoweeks_8kx_(1).png,train,0.165,83,83
+79_oat_ETIO_twoweeks_30kx [1].png,train,0.633,536,604
+2_oat_ETIO_1week_60kx_(1)_2.png,train,1.298,380,412
+ler0_0h_epon_40kx_6 [1].png,train,0.853,427,427
+flu_1_0_30kx_05_(1)_2.png,train,0.633,317,317
+chl_1_0_40kx_17_(1)_5.png,train,0.853,915,576
+1_oat_ETIO_1week_30kx_(1).png,train,0.633,317,317
+86_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+ara_etio_5D_ 40kx_09 [1]_2.png,train,0.853,308,396
+59_WTara1_0_SA_30kx_(1).png,train,0.633,354,360
+pif_1_0_60kx_14_(1).png,train,1.298,649,649
+65_WTara1_0_SA_30kx_(1)_2.png,train,0.633,364,292
+aba_1_0_40kx_19_(1)_2.png,train,0.853,348,404
+123_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+flu_1_0_30kx_01 [1]_2.png,train,0.633,340,272
+34_WTara1_0_SA_30kx [1]_2.png,train,0.633,504,315
+82_oat_ETIO_twoweeks_15kx_(1)_2.png,train,0.31,328,268
+139_oat_ETIO_twoweeks_30kx [1]_3.png,train,0.633,332,260
+ara_etio_5D_ 40kx_09 [1]_x.png,train,0.853,488,480
+88_oat_ETIO_twoweeks_60kx_(1).png,train,1.298,649,649
+aba_1_0_40kx_4_(1).png,train,0.853,416,368
+01_WTara_1_0_b_8kx__(1)(1).png,train,0.165,152,112
+116_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+15_WTara1_0_SA_12kx_(1)_4.png,train,0.248,218,164
+col0_1_1_25kx_8_(1).png,train,0.522,261,261
+29_oat_ETIO_1week_60kx_(1).png,train,1.298,708,496
+135_oat_ETIO_twoweeks_12kx_(1).png,train,0.248,124,124
+19_WTara_1_0_b_40kx__(1)_4.png,train,0.853,498,276
+144_oat_ETIO_l_twoweeks_30kx [1].png,train,0.633,317,317
+lut5_1_0_50kx_7_(1).png,train,1.076,538,538
+50_WTara1_0_SA_30kx_(1).png,train,0.633,317,317
+chl_1_0_60kx_6 [1].png,train,1.298,649,649
+05.png,train,1.276,968,316
+106_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+150_oat_ETIO_l_twoweeks_15kx_(1)_5.png,train,0.31,296,156
+chl_1_0_50kx_15 [1].png,train,1.076,538,538
+flu_1_0_15kx_04_(1).png,train,0.31,155,155
+flu_1_0_30kx_03 [1]_2.png,train,0.633,280,348
+flu_1_0_30kx_05 [1].png,train,0.633,316,316
+57_WTara1_0_SA_30kx_(1)_2.png,train,0.633,249,222
+aba_1_0_40kx_13_(1).png,train,0.853,489,420
+ccr_1_0_40kx_9 [1].png,train,0.853,427,427
+131_oat_ETIO_twoweeks_60kx_(1).png,train,1.298,649,649
+23_WTara1_0_SA_30kx_(1)_4.png,train,0.633,403,227
+45_WTara1_0_SA_60kx_(1).png,train,1.298,649,649
+EU_Lb_1_0_30kx_1 [1]_4.png,train,0.633,780,420
+_5 [1].png,train,0.53,464,184
+ZS_L_1_0_25kx_11 [1].png,train,0.522,261,261
+16_oat_ETIO_1week_12kx_(1).png,train,0.248,182,300
+ccr_1_0_40kx_15_(1).png,train,0.853,427,427
+19_WTara1_0_SA_60kx_(1).png,train,1.298,649,649
+17_oat_ETIO_1week_60kx_(1)_3.png,train,1.298,421,418
+23_WTara_1_0_b_40kx__(1)(1).png,train,0.853,427,427
+15_WTara1_0_SA_12kx_(1)_2.png,train,0.248,142,130
+30_oat_ETIO_1week_30kx [1].png,train,0.633,488,552
+chl_1_0_40kx_17_(1)_3.png,train,0.853,612,726
+37_oat_ETIO_1week_30kx_(1).png,train,0.633,207,279
+145_oat_ETIO_l_twoweeks_20kx_(1).png,train,0.412,207,207
+23_WTara1_0_SA_30kx_(1)_3.png,train,0.633,390,327
+chl_1_0_60kx_6_(1).png,train,1.298,649,649
+chl_1_0_40kx_10_(1).png,train,0.853,427,427
+pif_1_0_40kx_17_(1).png,train,0.853,427,427
+ok2 [1].png,train,1.062,531,531
+_1.png,train,0.849,400,456
+19_WTara_1_0_b_40kx__(1)_3.png,train,0.853,348,408
+_1 [1].png,train,1.276,440,552
+ccr2_v2_30kx_05 [1]_2.png,train,0.633,224,204
+24_WTara_1_0_b_40kx__(1).png,train,0.853,552,732
+ccr2_v2_30kx_02_(1).png,train,0.633,384,468
+EU_Lb_1_0_30kx_1 [1].png,train,0.633,444,416
+EU_Lb_1_0_40kx_57 [1].png,train,0.853,427,427
+pif_1_0_50kx_2_(1).png,train,1.076,538,538
+col0_1_0_15kx_10_(1)_2.png,train,0.31,182,179
+11_oat_ETIO_1week_12kx_(1).png,train,0.248,116,143
+pif_1_0_30kx_13_(1).png,train,0.633,317,317
+07_3.png,train,0.849,320,832
+41_WTara1_0_SA_40kx_(1).png,train,0.853,256,456
+116_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+Col1_1_0_50kx_26 [1].png,train,1.076,538,538
+ZS_L_1_0_30kx_39 [1].png,train,0.633,317,317
+ara_etio_4D_ 40kx_08 [1].png,train,0.853,660,692
+58_WTara1_0_SA_30kx_(1)_3.png,train,0.633,531,300
+9_WTara1_0_SA_50kx_(1).png,train,1.076,812,244
+chl_1_0_60kx_20_(1).png,train,1.298,649,649
+125_oat_ETIO_twoweeks_15kx_(1)_4.png,train,0.31,416,256
+32_oat_ETIO_1week_60kx_(1).png,train,1.298,649,649
+Col2_1_0_30kx_6 [1].png,train,0.633,317,317
+14_WTara_1_0_b_15kx__(1).png,train,0.31,155,155
+chl_1_0_40kx_13 [1]_2.png,train,0.853,504,429
+33_oat_ETIO_1week_30kx [1].png,train,0.633,532,348
+55_oat_ETIO_1week_40kx [1]_2.png,train,0.853,516,436
+42_WTara1_0_SA_30kx [1]_x.png,train,0.633,348,255
+153_oat_ETIO_l_oneweek_30kx_(1)_2.png,train,0.633,276,240
+aba_1_0_40kx_11 [1]_2.png,train,0.853,660,915
+chl_1_0_40kx_7_(1)_2.png,train,0.853,630,450
+21_WTara1_0_SA_60kx_(1)_2.png,train,1.298,909,660
+ler0_0h_epon_40kx_11 [1]_2.png,train,0.853,427,427
+17_oat_ETIO_1week_60kx_(1).png,train,1.298,765,333
+103_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+aba_1_0_40kx_28 [1].png,train,0.853,588,1024
+ccr_1_0_40kx_24_(1).png,train,0.853,417,336
+153_oat_ETIO_l_oneweek_30kx_(1).png,train,0.633,212,260
+111_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+74_oat_ETIO_twoweeks_30kx_(1)_2.png,train,0.633,464,488
+13_WTara1_0_SA_8kx_(1)_2.png,train,0.165,194,145
+col0_1_0_15kx_11_(1).png,train,0.31,261,222
+LPS30min_Mal_PIP2_18 [1].png,train,0.849,425,425
+Col1_1_1_40kx_1 [1].png,train,0.853,427,427
+24_WTara1_0_SA_30kx [1]_4.png,train,0.633,320,212
+aba_1_0_40kx_5 [1].png,train,0.853,405,375
+06.png,train,0.636,244,316
+10_oat_ETIO_1week_60kx_(1)_2.png,train,1.3,1276,360
+27_oat_ETIO_1week_60kx_(1).png,train,1.298,684,676
+col2_1_2_26 [1].png,train,0.85,425,425
+148_oat_ETIO_l_twoweeks_30kx_(1).png,train,0.633,317,317
+flu_1_0_30kx_09_(1)_2.png,train,0.633,592,396
+76_oat_ETIO_twoweeks_30kx [1].png,train,0.633,317,317
+pif_1_0_50kx_23_(1).png,train,1.076,538,538
+chl_1_0_40kx_1_(1).png,train,0.853,427,427
+chl_1_0_40kx_17_(1)_2.png,train,0.853,720,423
+17_oat_ETIO_1week_60kx_(1)_2.png,train,1.298,501,345
+12_WTara1_0_SA_30kx [1].png,train,0.633,420,312
+05_4.png,train,1.276,488,460
+m1_0_30kx_30 [1].png,train,0.633,317,317
+27_oat_ETIO_1week_60kx_(1)_3.png,train,1.298,424,456
+flu_1_0_30kx_09_(1)_3.png,train,0.633,452,400
+89_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+ccr_1_0_40kx_14_(1)_3.png,train,0.853,434,388
+37_WTara1_0_SA_30kx [1].png,train,0.633,351,309
+12_WTara1_0_SA_30kx [1]_3.png,train,0.633,596,472
+16_oat_ETIO_1week_12kx_(1)_3.png,train,0.248,177,201
+140_oat_ETIO_twoweeks_60kx_(1).png,train,1.298,649,649
+EU_Lb_1_0_40kx_8 [1].png,train,0.853,427,427
+ara_etio_5D_ 40kx_09 [1]_3.png,train,0.853,340,356
+150_oat_ETIO_l_twoweeks_15kx_(1)_4.png,train,0.31,188,204
+Col2_1_0_40kx_4 [1].png,train,0.853,427,427
+100_oat_ETIO_twoweeks_30kx [1]_x.png,train,0.633,708,356
+92_oat_ETIO_twoweeks_30kx_(1).png,train,0.633,317,317
+flu_1_0_30kx_01 [1].png,train,0.633,356,300
+22_WTara1_0_SA_80kx_(1)_2.png,train,1.748,468,525
+col0_1_0_15kx_11_(1)_3.png,train,0.31,258,336
+13_WTara1_0_SA_8kx_(1)_4.png,validation,0.165,134,162
+ara_etio_5D_ 30kx_02 [1].png,validation,0.633,672,428
+37_WTara1_0_SA_30kx [1]_2.png,validation,0.633,360,291
+55_oat_ETIO_1week_40kx [1]_3.png,validation,0.853,453,414
+53_WTara1_0_SA_30kx [1].png,validation,0.633,333,231
+156_oat_ETIO_l_oneweek_30kx_(1)_2.png,validation,0.633,320,300
+EU_Lb_1_0_30kx_1 [1]_3.png,validation,0.633,228,376
+_6 [1].png,validation,1.062,512,204
+136_oat_ETIO_twoweeks_30kx_(1).png,validation,0.633,317,317
+ccr2_v2_30kx_15 [1].png,validation,0.633,368,336
+15_oat_ETIO_1week_50kx [1].png,validation,1.076,538,538
+pif_1_0_40kx_34_(1).png,validation,0.853,427,427
+57_WTara1_0_SA_30kx_(1).png,validation,0.633,399,375
+126_oat_ETIO_twoweeks_30kx [1].png,validation,0.633,580,388
+09_WTara_1_0_b_60kx__(1)_2.png,validation,1.298,316,556
+68_WTara1_0_SA_8kx_(1).png,validation,0.165,83,83
+ccr_1_0_60kx_6_(1).png,validation,1.298,649,649
+9_oat_ETIO_1week_30kx [1].png,validation,0.633,276,320
+aba_1_0_40kx_19_(1).png,validation,0.853,452,548
+ara_etio_5D_ 40kx_00 [1].png,validation,0.853,492,384
+122_oat_ETIO_twoweeks_30kx_(1).png,validation,0.633,317,317
+pif_1_0_40kx_37_(1).png,validation,0.853,427,427
+144_oat_ETIO_l_twoweeks_30kx_(1).png,validation,0.633,317,317
+ccr2_v2_30kx_12_(1).png,validation,0.633,388,212
+aba1_6_1_0_30kx_08 [1].png,validation,0.633,328,312
+100_oat_ETIO_twoweeks_30kx [1].png,validation,0.633,317,317
+ara_etio_5D_ 40kx_00 [1]_2.png,validation,0.853,352,384
+ccr_1_0_40kx_0_(1).png,validation,0.853,427,427
+ccr_1_0_40kx_11_(1)_2.png,validation,0.853,432,390
+ccr2_v2_30kx_12_(1)_2.png,validation,0.633,396,216
+23_WTara1_0_SA_30kx_(1)_2.png,validation,0.633,288,417
+50_WTara1_0_SA_30kx_(1)_2.png,validation,0.633,298,284
+ccr2_v2_30kx_16 [1]_2.png,validation,0.633,412,332
+116_oat_ETIO_twoweeks_30kx_(1)_x.png,validation,0.633,512,1080
+15_WTara_1_0_b_15kx__(1).png,validation,0.31,155,155
+10_oat_ETIO_1week_60kx_(1)_4.png,validation,1.3,536,420
+ccr_1_0_40kx_13_(1)_3.png,validation,0.853,639,384
+26_oat_ETIO_1week_8kx_(1)_4.png,validation,0.174,92,130
+11_WTara_1_0_b_30kx_ [1].png,validation,0.633,321,246
+00_WTara_1_0_b_40kx_ [1]_2.png,validation,0.853,416,216
+12_oat_ETIO_1week_30kx_(1).png,validation,0.633,292,380
+_1_2.png,validation,0.849,468,376
+ccr_1_0_40kx_18_(1)_2.png,validation,0.853,609,396
+39_WTara1_0_SA_30kx_(1).png,validation,0.633,317,317
+chl_1_0_40kx_13 [1].png,validation,0.853,594,597
+07_2.png,validation,0.849,368,888
+23_WTara1_0_SA_30kx_(1)_5.png,validation,0.633,486,264
+94_oat_ETIO_twoweeks_30kx_(1).png,validation,0.633,317,317
+30_WTara1_0_SA_8kx_(1).png,validation,0.165,83,83
+szl_1_0_60kx_23_(1).png,validation,1.298,649,649
+pif_1_0_40kx_5_(1).png,validation,0.853,427,427
+Col2_1_0_30kx_40 [1]_2.png,validation,0.633,392,636
+dgd1_1_8_40kx_11 [1].png,validation,0.853,427,427
+150_oat_ETIO_l_twoweeks_15kx_(1)_2.png,validation,0.31,312,240
+Col2_1_0_40kx_22 [1].png,validation,0.853,427,427
+120_oat_ETIO_twoweeks_30kx_(1).png,validation,0.633,317,317
+132_oat_ETIO_twoweeks_40kx_(1).png,validation,0.853,427,427
+101_oat_ETIO_twoweeks_30kx_(1).png,validation,0.633,844,760
+92_oat_ETIO_twoweeks_30kx [1].png,validation,0.633,317,317
+3_WTara1_0_SA_60kx [1]_3.png,validation,1.298,396,576
+03_3.png,validation,0.636,244,312
+126_oat_ETIO_twoweeks_30kx [1]_2.png,validation,0.633,516,232
+52_WTara1_0_SA_30kx_(1).png,validation,0.633,738,726
+Col1_1_0_50kx_7 [1].png,validation,1.076,538,538
+05_2.png,validation,1.276,428,380
+24_WTara_1_0_b_40kx__(1)_2.png,validation,0.853,552,435
+125_oat_ETIO_twoweeks_15kx_(1)_2.png,validation,0.31,264,228
+21_WTara1_0_SA_60kx_(1).png,validation,1.298,804,624
+21_oat_ETIO_1week_80kx_(1).png,validation,1.748,874,874
+aba_1_0_40kx_4_(1)_3.png,validation,0.853,628,332
+ara_etio_6D_ 40kx_15 [1]_2.png,validation,0.853,656,588
+ler0_0h_epon_50kx_4 [1].png,validation,1.076,538,538
+146_oat_ETIO_l_twoweeks_25kx_(1).png,validation,0.522,261,261
+24_WTara1_0_SA_30kx [1]_2.png,validation,0.633,396,544
+chl_1_0_40kx_13 [1]_3.png,validation,0.853,564,405
+64_WTara1_0_SA_30kx [1]_2.png,validation,0.633,292,296
+chl_1_0_30kx_3_(1)_2.png,validation,0.633,317,317
+73_oat_ETIO_twoweeks_30kx [1].png,validation,0.633,317,317
+26_oat_ETIO_1week_8kx_(1)_3.png,validation,0.174,89,96
+ccr_1_0_60kx_8_(1).png,validation,1.298,649,649
+27_oat_ETIO_1week_60kx_(1)_2.png,validation,1.298,692,572
+08_WTara_1_0_b_40kx__(1)_4.png,validation,0.853,528,384
+42_WTara1_0_SA_30kx [1].png,validation,0.633,317,317
+14_WTara1_0_SA_60kx_(1)_2.png,validation,1.298,1316,500
+lut5_1_0_60kx_1_(1).png,validation,1.298,649,649
+3_oat_ETIO_1week_30kx_(1).png,test,0.633,317,317
+82_oat_ETIO_twoweeks_15kx_(1)_3.png,test,0.31,240,441
+18_oat_ETIO_1week_30kx [1].png,test,0.633,453,666
+07_WTara_1_0_b_40kx_ [1]_2.png,test,0.853,324,756
+szl_1_0_30kx_15 [1].png,test,0.633,316,316
+ara_etio_5D_ 30kx_02 [1]_2.png,test,0.633,416,556
+09_WTara_1_0_b_60kx__(1).png,test,1.298,436,636
+12_WTara1_0_SA_30kx [1]_2.png,test,0.633,282,384
+102_oat_ETIO_twoweeks_8kx_(1).png,test,0.165,83,83
+col0_1_0_12kx_13_(1).png,test,0.248,124,124
+ara_etio_4D_ 40kx_04 [1].png,test,0.853,404,476
+ccr_1_0_40kx_14_(1)_2.png,test,0.853,294,428
+103_oat_ETIO_twoweeks_30kx_(1).png,test,0.633,317,317
+10_oat_ETIO_1week_60kx_(1).png,test,1.3,616,632
+m1_0_30kx_16 [1].png,test,0.633,317,317
+aba_1_0_40kx_1 [1].png,test,0.853,684,448
+_6 [1]_3.png,test,1.062,372,240
+ara_etio_5D_ 30kx_02 [1]_3.png,test,0.633,448,256
+72_oat_ETIO_twoweeks_8kx_(1)_2.png,test,0.165,83,83
+ccr_1_0_40kx_24_(1)_2.png,test,0.853,294,291
+05_WTara_1_0_b_40kx__(1)_3.png,test,0.853,464,240
+61_oat_ETIO_1week_25kx_(1).png,test,0.522,261,261
+50_oat_ETIO_1week_25kx_(1).png,test,0.522,261,261
+58_WTara1_0_SA_30kx_(1)_2.png,test,0.633,354,408
+ccr_1_0_40kx_13_(1).png,test,0.853,915,837
+150_oat_ETIO_l_twoweeks_15kx_(1).png,test,0.31,155,155
+chl_1_0_40kx_17_(1)_6.png,test,0.853,540,276
+ZS_L_1_0_30kx_6 [1].png,test,0.633,317,317
+09SOE6_3_etio_30kx_3.png,test,0.633,392,576
+100_oat_ETIO_twoweeks_30kx_(1).png,test,0.633,317,317
+col0_1_0_50kx_15_(1).png,test,1.076,538,538
+46_oat_ETIO_1week_30kx [1].png,test,0.633,317,317
+121_oat_ETIO_twoweeks_60kx_(1).png,test,1.298,649,649
+ccr2_v2_30kx_15 [1]_3.png,test,0.633,440,316
+52_WTara1_0_SA_30kx_(1)_3.png,test,0.633,705,381
+2_oat_ETIO_1week_60kx_(1).png,test,1.298,600,360
+6_oat_ETIO_1week_8kx_(1).png,test,0.165,83,83
+8_WTara1_0_SA_60kx [1].png,test,1.298,528,540
+col0_1_0_15kx_10_(1).png,test,0.31,176,160
+07.png,test,0.849,516,224
+113_oat_ETIO_twoweeks_15kx_(1)_2.png,test,0.31,155,155
+ler0_0h_epon_50kx_13 [1].png,test,1.076,538,538
+col0_1_0_15kx_16_(1).png,test,0.31,208,108
+EU_Lb_1_0_40kx_13 [1].png,test,0.853,427,427
+ara_etio_6D_ 40kx_15 [1].png,test,0.853,484,388
+08SOE6_3_etio_50kx.png,test,1.076,920,852
+12_WTara_1_0_b_40kx__(1).png,test,0.853,427,427
+col0_1_0_40kx_5_(1)_2.png,test,0.853,666,417
+31_oat_ETIO_1week_60kx_(1).png,test,1.298,649,649
+129_oat_ETIO_twoweeks_30kx_(1).png,test,0.633,317,317
+116_oat_ETIO_twoweeks_30kx_(1)_3.png,test,0.633,368,392
+pif_1_0_60kx_7_(1).png,test,1.298,649,649
+01_WTara_1_0_b_8kx__(1)(1)_2.png,test,0.165,80,81
+83_oat_ETIO_twoweeks_30kx [1].png,test,0.633,317,317
+83_oat_ETIO_twoweeks_30kx [1]_x.png,test,0.633,560,352
+chl_1_0_40kx_5_(1).png,test,0.853,427,427
+flu_1_0_30kx_09_(1).png,test,0.633,448,368
+11_WTara_1_0_b_30kx_ [1]_2.png,test,0.633,856,206
+113_oat_ETIO_twoweeks_15kx_(1).png,test,0.31,155,155
+12_oat_ETIO_1week_30kx_(1)_2.png,test,0.633,270,423
+col0_1_1_80kx_4_(1).png,test,1.748,874,874
+112_oat_ETIO_twoweeks_30kx_(1).png,test,0.633,317,317
+col0_1_0_15kx_16_(1)_2.png,test,0.31,185,204
+43_WTara1_0_SA_30kx_(1).png,test,0.633,317,317
+19_oat_ETIO_1week_30kx [1].png,test,0.633,228,801
+chl_1_0_40kx_9 [1]_2.png,test,0.853,495,630
+flu_1_0_15kx_19_(1).png,test,0.31,155,155
+111_oat_ETIO_twoweeks_30kx [1].png,test,0.633,317,317
+03_2.png,test,0.636,276,192
+15_WTara1_0_SA_12kx_(1)_5.png,test,0.248,150,387
+12_WTara1_0_SA_30kx [1]_4.png,test,0.633,246,246
+ccr2_v2_40kx_10_(1)_2.png,test,0.853,412,382
+m1_0_40kx_11 [1].png,test,0.853,427,427
+26_oat_ETIO_1week_8kx_(1)_2.png,test,0.174,104,74
+3_WTara1_0_SA_60kx [1]_x.png,test,1.298,940,524
+ccr2_v2_30kx_05 [1].png,test,0.633,244,312
+9_WTara1_0_SA_50kx_(1)_2.png,test,1.076,472,404
+19_oat_ETIO_1week_30kx_(1).png,test,0.633,317,317
+58_WTara1_0_SA_30kx_(1)_4.png,test,0.633,483,318
+2_WTara1_0_SA_60kx_(1)_2.png,test,1.298,376,376
+dgd1_1_0 _40kx_20 [1].png,test,0.853,427,427
+82_oat_ETIO_twoweeks_15kx_(1).png,test,0.31,416,224
+3_WTara1_0_SA_60kx [1]_2.png,test,1.298,1084,552
+65_WTara1_0_SA_30kx_(1).png,test,0.633,408,368

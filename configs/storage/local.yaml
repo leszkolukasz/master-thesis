@@ -2,9 +2,10 @@ defaults:
   - /schema/storage/paths@_here_
   - _self_
 
-manifests: data/manifests
+manifests: manifests
 generated: data/generated
 spire_cache: data/cache/spire
 image_cache: data/cache/images
 embedding_cache: data/cache/embeddings
-checkpoints: checkpoints
+artifacts: artifacts
+checkpoints: ${storage.artifacts}/checkpoints

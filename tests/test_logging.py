@@ -14,13 +14,17 @@ def test_hydra_logging(tmp_path: Path) -> None:
             """
 import hydra
 import logging
+import warnings
 from loguru import logger
 from src.utils import setup_logging
 
 @hydra.main(config_path=None)
 def main(cfg):
     setup_logging()
-    logging.getLogger("lightning").info("library event")
+    logging.getLogger("pytorch_lightning.utilities.rank_zero").info("library event")
+    logging.getLogger("lightning.pytorch").warning("important warning")
+    warnings.warn("torch.meshgrid: in an upcoming release")
+    warnings.warn("unexpected warning")
     logger.debug("file only")
 
 main()
@@ -32,9 +36,13 @@ main()
         check=True,
     )
 
-    assert result.stderr.count("library event") == 1
+    assert "library event" not in result.stderr
+    assert "torch.meshgrid:" not in result.stderr
+    assert "important warning" in result.stderr
+    assert "unexpected warning" in result.stderr
     assert "file only" not in result.stderr
 
     log = (tmp_path / LOG_FILE_NAME).read_text()
     assert log.count("library event") == 1
+    assert "torch.meshgrid:" in log
     assert "file only" in log

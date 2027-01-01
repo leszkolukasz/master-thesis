@@ -1,0 +1,50 @@
+{
+  "name": "plb_dev_v1",
+  "seed": 42,
+  "min_size_nm": 192.0,
+  "experimental": {
+    "target_ratios": {
+      "train": 0.7,
+      "validation": 0.15,
+      "test": 0.15
+    },
+    "image_counts": {
+      "train": 2064,
+      "validation": 440,
+      "test": 443
+    },
+    "split_csv_sha256": "fccb5e72b9314ad12028b95eca80af3f87888ccab3d6cae24f0a05821571b2d6",
+    "eligible_metadata_sha256": "6e481719e50f17717dbac936a0f65d1072f526bec4766f74ac82b4c535c36827"
+  },
+  "backgrounds": {
+    "target_ratios": {
+      "train": 0.7,
+      "validation": 0.15,
+      "test": 0.15
+    },
+    "image_counts": {
+      "train": 393,
+      "validation": 85,
+      "test": 84
+    },
+    "split_csv_sha256": "002ecd35bbad29a006bda747005874aaf38d20e596c27ef58fd5428a0f50fb79",
+    "eligible_metadata_sha256": "1bd1650a8dc42d425841163585b9ca94a3b236a01c881b01318345e393ddde3a"
+  },
+  "synthetic": {
+    "train": {
+      "directory": "synthetic/dataset_03_20260706_N1000000",
+      "samples": 10000,
+      "metadata_sha256": "7edc2043e44a9da27c1607284a342a762abb0daa3aaa0f747a4b0d0efe98ba33"
+    },
+    "validation": {
+      "directory": "synthetic/dataset_03_20260703_N100000",
+      "samples": 2048,
+      "metadata_sha256": "cab2f3c24596f94239dd1565a92f93284633ce290735e1cf4072d7f5648e041c"
+    },
+    "test": {
+      "directory": "synthetic/dataset_03_test_v1",
+      "samples": 256,
+      "metadata_sha256": "f89ffe3fba5a1feedf2ad65a9a497cdc6380c7711b0852cc0757b73ea6bb871b"
+    }
+  }
+}

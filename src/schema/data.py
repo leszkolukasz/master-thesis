@@ -35,6 +35,7 @@ class PreprocessingConfig:
 
 @dataclass
 class StorageConfig:
+    artifacts: Path = MISSING
     checkpoints: Path = MISSING
     manifests: Path = MISSING
     generated: Path = MISSING

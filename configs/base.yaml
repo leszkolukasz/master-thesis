@@ -4,7 +4,7 @@ defaults:
   - _self_
 
 typecheck: true
-manifest_name: ${dataset.name}_v4
+manifest_name: ${dataset.name}_v1
 spire_name: dataset_03_test_v1
 
 preprocessing:
@@ -14,3 +14,9 @@ preprocessing:
 hydra:
   job:
     chdir: false
+    env_set:
+      _MLFLOW_SERVER_ARTIFACT_ROOT: ${storage.artifacts}/mlruns
+  run:
+    dir: ${storage.artifacts}/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+  sweep:
+    dir: ${storage.artifacts}/multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}

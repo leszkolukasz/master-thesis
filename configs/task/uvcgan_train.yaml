@@ -17,9 +17,9 @@ task:
   init_gain: 0.02
 
 train:
-  batch_size: 8
-  limit_train_batches: 100
-  limit_val_batches: 8
+  max_epochs: 1500
+  batch_size: 64
+  num_workers: 2
   monitor: val/loss/cycle
   mode: min
 

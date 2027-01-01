@@ -107,10 +107,18 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
             accumulate_grad_batches=config.train.accumulate_grad_batches,
             logger=False,
             enable_progress_bar=False,
-            enable_model_summary=True,
+            enable_model_summary=False,
             num_sanity_val_steps=0,
             reload_dataloaders_every_n_epochs=1,  # Refresh sampling and augmentation streams.
             callbacks=callbacks,
+        )
+        trainable = sum(param.numel() for param in task.parameters() if param.requires_grad)
+        logger.info(
+            "{} | {} | {} | {:.2f}M trainable parameters",
+            type(model).__name__,
+            trainer.strategy.root_device,
+            config.train.precision,
+            trainable / 1e6,
         )
         trainer.fit(task, datamodule=data, ckpt_path=config.train.resume_from)
 
