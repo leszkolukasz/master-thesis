@@ -12,7 +12,7 @@ from omegaconf import DictConfig
 from torch import nn
 
 from src.data.unpaired import UnpairedDataModule
-from src.evaluation.pipeline import prepare_evaluator
+from src.evaluation.pipeline import prepare_evaluation_pipeline
 from src.evaluation.reporting import log_results
 from src.evaluation.runner import TranslationRunner
 from src.schema import TrainConfig, register_configs
@@ -139,10 +139,10 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
                 device=resolve_device(config.evaluation.device),
                 batch_size=config.evaluation.batch_size,
             )
-            evaluator = prepare_evaluator(
-                config, split="test", comparisons=config.test, translator=runner
+            pipeline = prepare_evaluation_pipeline(
+                config, split="test", comparisons=config.test, runner=runner
             )
-            results = evaluator.evaluate().results
+            results = pipeline.evaluate().results
             log_results(results, tracker=tracker, artifacts_dir=output_dir / "artifacts")
 
 

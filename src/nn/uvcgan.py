@@ -9,7 +9,7 @@ from torch import Tensor
 from external.PLB.common.abstract_model import init_weights
 from external.PLB.uvcgan.models.generator.vitunet import ViTUNetGenerator
 from src.nn.translation import TranslationModel
-from src.schema.translators import Direction
+from src.schema.models import Direction
 from src.utils.typecheck import runtime_check
 
 

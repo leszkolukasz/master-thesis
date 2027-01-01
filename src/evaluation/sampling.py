@@ -25,7 +25,7 @@ from src.data.manifests import (
 from src.data.types import CrystalParameters
 from src.integrations.plb.transforms import evaluation_transform
 from src.schema import BaseConfig, ExperimentConfig
-from src.schema.image_sets import ImageSetsConfig
+from src.schema.image_sets import SampledImageSetConfig
 from src.utils.progress import track
 from src.utils.seeding import derive_seed
 
@@ -47,6 +47,7 @@ def sample_tem_records(
 ) -> dict[str, list[ExperimentalMetadata]]:
     """Sample TEM crops for each named set without sharing source micrographs.
 
+    The evaluation plan supplies the draw order. Direct calls default to alphabetical order.
     A set can run out of eligible micrographs even when enough crops remain,
     because unused crops from a selected micrograph stay out of the other sets.
     """
@@ -85,9 +86,13 @@ def sample_image_sets(
     *,
     manifest_directory: Path,
     split: Literal["validation", "test"],
-    image_sets: ImageSetsConfig,
+    sets_to_sample: dict[str, SampledImageSetConfig],
 ) -> EvaluationInputs:
-    """Draw the base image sets and their SPIRE labels from one evaluation split."""
+    """Load the selected images and SPIRE labels once for a validation or test split.
+
+    The plan lists comparisons before preview-only sets. Preserve this order within
+    each dataset so adding a grid cannot change which images the metrics see.
+    """
     if split not in ("validation", "test"):
         raise ValueError("Expected validation or test split")
 
@@ -98,24 +103,31 @@ def sample_image_sets(
     if manifest.min_size_nm != config.preprocessing.image_size_nm:
         raise ValueError("Field of view differs from the manifest")
 
+    def sample_counts(dataset: str) -> dict[str, int]:
+        return {
+            name: spec.num_samples
+            for name, spec in sets_to_sample.items()
+            if spec.dataset == dataset
+        }
+
     synthetic = sample_synthetic_sets(
         config,
         manifest=manifest,
         split=split,
-        sample_counts=image_sets.counts("synthetic"),
+        sample_counts=sample_counts("synthetic"),
     )
     experimental = sample_experimental_sets(
         config,
         manifest_directory=manifest_directory,
         split=split,
-        sample_counts=image_sets.counts("experimental"),
+        sample_counts=sample_counts("experimental"),
     )
     backgrounds = sample_background_sets(
         config,
         manifest_directory=manifest_directory,
         split=split,
         seed=config.evaluation.seed,
-        image_sets=image_sets,
+        sets_to_sample=sets_to_sample,
     )
     prepared_sets = synthetic.image_sets | experimental | backgrounds
 
@@ -207,11 +219,13 @@ def sample_background_sets(
     seed: int,
     manifest_directory: Path,
     split: Literal["validation", "test"],
-    image_sets: ImageSetsConfig,
+    sets_to_sample: dict[str, SampledImageSetConfig],
 ) -> dict[str, ImageSet]:
     """Sample TEM backgrounds for each set. Enable replacement to allow repeated images."""
-    counts = image_sets.counts("backgrounds")
-    if not counts:
+    backgrounds = {
+        name: spec for name, spec in sets_to_sample.items() if spec.dataset == "backgrounds"
+    }
+    if not backgrounds:
         return {}
 
     records = load_background_splits(manifest_directory, config.dataset)[split]
@@ -225,8 +239,9 @@ def sample_background_sets(
     rng.shuffle(remaining)
 
     prepared: dict[str, ImageSet] = {}
-    for name, requested in counts.items():
-        if image_sets.sampled[name].replacement:
+    for name, spec in backgrounds.items():
+        requested = spec.num_samples
+        if spec.replacement:
             indices = rng.choices(range(len(dataset)), k=requested)
         else:
             if requested > len(remaining):

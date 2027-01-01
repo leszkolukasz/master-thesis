@@ -1,7 +1,11 @@
-"""Plan the image sets needed for evaluation and share them across metrics and previews."""
+"""Plan which image sets to build, then reuse the same inputs across evaluations.
 
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+For example, metrics compare generated images with real TEM crops. A preview
+can show the same translations alongside their original projections and
+reconstructions. Only the reconstruction needs extra work on preview epochs.
+"""
+
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from typing import Self
@@ -10,102 +14,145 @@ from external.PLB.evaluation.src.plbevaluation.image_set import ImageSet
 from src.evaluation.runner import TranslationRunner
 from src.evaluation.sampling import EvaluationInputs
 from src.evaluation.transforms import apply_transform, validate_transforms
-from src.schema.image_sets import Derivation, ImageSetsConfig
+from src.schema.image_sets import Derivation, ImageSetsConfig, SampledImageSetConfig
 from src.schema.training import PreviewConfig
 from src.utils.progress import track
 from src.utils.seeding import derive_seed
 
 
-def derivation_order(derived: Mapping[str, Derivation], names: set[str]) -> list[str]:
-    """Build sources before their dependents and reject circular dependencies."""
-    selected = derived.keys() & names
-    dependencies = {name: derived[name].input_sets for name in sorted(selected)}
-    return [name for name in TopologicalSorter(dependencies).static_order() if name in selected]
+def _order_derivations(derivations: Mapping[str, Derivation]) -> dict[str, Derivation]:
+    """Order derived sets so every input is ready before use. Reject dependency cycles."""
+    dependencies = {name: spec.input_sets for name, spec in sorted(derivations.items())}
+    # The sorter also emits sampled sets. They are already loaded before transformations.
+    ordered_names = TopologicalSorter(dependencies).static_order()
+    return {name: derivations[name] for name in ordered_names if name in derivations}
 
 
-def _validate_inputs(
-    config: ImageSetsConfig,
-    derived: dict[str, Derivation],
-    translator: TranslationRunner | None,
-) -> None:
-    for name, spec in derived.items():
-        validate_transforms(spec, name=name, translator=translator)
-        for source in spec.input_sets:
-            if source not in config.sampled and source not in derived:
-                role = "source" if source == spec.source else "multiplier"
-                raise ValueError(f"Unknown {role} {source} for {name}")
+def _plan_sampling(
+    comparison_inputs: dict[str, SampledImageSetConfig],
+    preview_inputs: dict[str, SampledImageSetConfig],
+    *,
+    preview_columns: int,
+) -> dict[str, SampledImageSetConfig]:
+    """Draw full comparison batches first, then just enough extra images for the grids."""
+    # Sorting each group separately keeps the draw order independent of YAML key order.
+    sets_to_sample = dict(sorted(comparison_inputs.items()))
+    for name in sorted(preview_inputs.keys() - comparison_inputs.keys()):
+        spec = preview_inputs[name]
+        sets_to_sample[name] = replace(spec, num_samples=min(spec.num_samples, preview_columns))
+
+    return sets_to_sample
+
+
+def _find_model_dependent_sets(ordered_derivations: dict[str, Derivation]) -> set[str]:
+    """Find every set that can change after a model update, including indirect uses."""
+    model_dependent: set[str] = set()
+    for name, derivation in ordered_derivations.items():
+        # A blur of a translation changes with the generator, even though blur uses no model.
+        if derivation.requires_model or model_dependent.intersection(derivation.input_sets):
+            model_dependent.add(name)
+    return model_dependent
 
 
 @dataclass(frozen=True)
 class ImageSetPlan:
-    """Describe which inputs to sample and which transformations to run for each consumer.
+    """Describe how to build images for comparisons and optional preview grids.
 
-    Metric inputs get their full sample count. Additional preview inputs are
-    drawn afterwards so enabling previews cannot change the metric samples.
+    For example, compare generated images with TEM crops and show a round trip.
+    Sample projections and TEM crops, translate the projections for the metric,
+    then translate back only the examples shown in the grid.
+
+    The plan contains instructions only. The provider executes them in dictionary order.
+
+    Attributes:
+        sets_to_sample: Dataset and image count for each required sampled set, in draw order.
+        metric_derivations: Transforms for the comparisons, including intermediate sets.
+        preview_only_derivations: Extra transforms needed only when logging a grid.
+        model_dependent_sets: Sets to recompute after the model changes.
+        preview_row_names: Sets displayed in at least one grid. The grid config sets row order.
+        preview_columns: Maximum number of examples shown per row.
     """
 
-    samples: ImageSetsConfig
-    derived: dict[str, Derivation]
-    metric_order: list[str]
-    preview_order: list[str]
-    model_dependent: set[str]
-    preview_rows: set[str]
-    preview_size: int
+    sets_to_sample: dict[str, SampledImageSetConfig]
+    metric_derivations: dict[str, Derivation]
+    preview_only_derivations: dict[str, Derivation]
+    model_dependent_sets: set[str]
+    preview_row_names: set[str]
+    preview_columns: int
+
+    @property
+    def preview_input_names(self) -> set[str]:
+        """Find inputs to preview steps that already exist after sampling or scoring.
+
+        For a round trip, this includes the forward translation if a metric already
+        requested it. Otherwise the grid starts from the original projections.
+        """
+        inputs: set[str] = set()
+        for derivation in self.preview_only_derivations.values():
+            inputs.update(derivation.input_sets)
+        return inputs.difference(self.preview_only_derivations)
 
     @classmethod
     def build(
         cls,
         config: ImageSetsConfig,
         *,
-        metric_sets: set[str],
+        comparison_set_names: set[str],
         preview: PreviewConfig | None = None,
-        translator: TranslationRunner | None = None,
+        runner: TranslationRunner | None = None,
     ) -> Self:
-        """Resolve only the dependencies reachable from the selected metrics and grids."""
-        derived: dict[str, Derivation] = {}
+        """Work backwards from the requested images, then order the steps to create them.
 
-        rows = {row for grid in preview.grids.values() for row in grid} if preview else set()
-        metric_inputs = config.required_sets(metric_sets, resolved=derived)
-        preview_inputs = config.required_sets(rows, resolved=derived)
-        selected = metric_inputs | preview_inputs
-        sampled = config.sampled.keys() & selected
-        _validate_inputs(config, derived, translator)
-        unknown = selected - sampled - derived.keys()
-        if unknown:
-            raise ValueError(f"Unknown image sets: {sorted(unknown)}")
-        if not selected or any(not name.strip() for name in selected):
-            raise ValueError("Expected named image sets and at least one sampled set")
+        Args:
+            config: All sampled and derived sets declared in YAML.
+            comparison_set_names: References and candidates named directly by comparisons.
+                Pass an empty set when training only needs previews.
+            preview: Grid rows and number of columns, if previews are enabled.
+            runner: Check that the model supports the requested translation directions.
+        """
+        preview_row_names: set[str] = set()
+        preview_columns = 0
+        if preview is not None:
+            preview_row_names = {row for rows in preview.grids.values() for row in rows}
+            preview_columns = preview.num_samples
 
-        preview_size = preview.num_samples if preview else 0
-        samples = {name: config.sampled[name] for name in sorted(sampled & metric_inputs)}
-        for name in sorted(sampled - metric_inputs):
-            spec = config.sampled[name]
-            samples[name] = replace(spec, num_samples=min(spec.num_samples, preview_size))
+        if not comparison_set_names and not preview_row_names:
+            raise ValueError("Expected at least one comparison or preview row")
 
-        metric_order = derivation_order(derived, metric_inputs)
-        preview_order = []
-        if rows:
-            ordered_rows = derivation_order(derived, preview_inputs)
-            preview_order = [name for name in ordered_rows if name not in metric_inputs]
+        comparison_inputs = config.resolve_required(comparison_set_names)
+        preview_inputs = config.resolve_required(preview_row_names)
+        sets_to_sample = _plan_sampling(
+            comparison_inputs.sampled, preview_inputs.sampled, preview_columns=preview_columns
+        )
 
-        dependent: set[str] = set()
-        for name in metric_order + preview_order:
-            spec = derived[name]
-            if spec.requires_model or dependent.intersection(spec.input_sets):
-                dependent.add(name)
+        # Build shared sets once at full size. The grid reuses those same translations.
+        metric_derivations = _order_derivations(comparison_inputs.derived)
+        preview_derivations = _order_derivations(preview_inputs.derived)
+        preview_only_derivations = {
+            name: spec
+            for name, spec in preview_derivations.items()
+            if name not in metric_derivations
+        }
+
+        ordered_derivations = metric_derivations | preview_only_derivations
+        for name, derivation in ordered_derivations.items():
+            validate_transforms(derivation, name=name, runner=runner)
 
         return cls(
-            samples=ImageSetsConfig(sampled=samples),
-            derived=derived,
-            metric_order=metric_order,
-            preview_order=preview_order,
-            model_dependent=dependent,
-            preview_rows=rows,
-            preview_size=preview_size,
+            sets_to_sample=sets_to_sample,
+            metric_derivations=metric_derivations,
+            preview_only_derivations=preview_only_derivations,
+            model_dependent_sets=_find_model_dependent_sets(ordered_derivations),
+            preview_row_names=preview_row_names,
+            preview_columns=preview_columns,
         )
 
 
 def _first_samples(samples: ImageSet, count: int) -> ImageSet:
+    """Take a prefix of a batch, keeping image IDs and provenance aligned."""
+    if len(samples.images) <= count:
+        return samples
+
     return ImageSet(
         images=samples.images[:count],
         sample_ids=samples.sample_ids[:count],
@@ -115,7 +162,11 @@ def _first_samples(samples: ImageSet, count: int) -> ImageSet:
 
 
 class ImageSetProvider:
-    """Share fixed images across epochs and translations within one evaluation."""
+    """Build the images for one split and keep only model-independent sets across epochs.
+
+    Sampled images and fixed transforms such as seeded noise can be reused.
+    Translations belong to the caller, which can pass them to a preview in the same epoch.
+    """
 
     def __init__(
         self,
@@ -123,71 +174,80 @@ class ImageSetProvider:
         plan: ImageSetPlan,
         inputs: EvaluationInputs,
         seed: int,
-        translator: TranslationRunner | None,
+        runner: TranslationRunner | None,
     ) -> None:
         self.plan = plan
         self.seed = seed
-        self.translator = translator
+        self.runner = runner
         self.parameters_by_source = inputs.parameters_by_source
-        self.fixed = dict(inputs.image_sets)
-        self._temporary: dict[str, ImageSet] | None = None
+        self.fixed_sets = dict(inputs.image_sets)
 
-        # PLB takes a snapshot of fixed inputs when constructing its feature cache.
-        fixed = [name for name in plan.metric_order if name not in plan.model_dependent]
-        self._build(fixed)
+        # PLB takes a snapshot of fixed sets when it creates the embedding cache.
+        fixed_derivations: dict[str, Derivation] = {}
+        self._per_epoch_derivations: dict[str, Derivation] = {}
+        for name, derivation in plan.metric_derivations.items():
+            if name in plan.model_dependent_sets:
+                self._per_epoch_derivations[name] = derivation
+            else:
+                fixed_derivations[name] = derivation
 
-    @contextmanager
-    def evaluation(self) -> Generator[Self]:
-        """Keep model outputs until metrics and previews have both used them."""
-        if self._temporary is not None:
-            raise RuntimeError("An evaluation is already active")
-        self._temporary = {}
-        try:
-            yield self
-        finally:
-            self._temporary = None
+        self.fixed_sets.update(self._derive(fixed_derivations, inputs=self.fixed_sets))
 
-    def get(self, name: str) -> ImageSet:
-        """Return a named set, creating it from its inputs on first use."""
-        cache = self._temporary if name in self.plan.model_dependent else self.fixed
-        if cache is None:
-            raise RuntimeError("Use model outputs inside an evaluation context")
-        if name in cache:
-            return cache[name]
+    def generate_metric_sets(self) -> dict[str, ImageSet]:
+        """Compute only the comparison inputs that depend on the current model weights."""
+        return self._derive(self._per_epoch_derivations, inputs=self.fixed_sets)
 
-        spec = self.plan.derived[name]
-        inputs: dict[str, ImageSet] = {}
-        for source in spec.input_sets:
-            samples = self.get(source)
-            # Limit shared inputs once. A preview step can generate multiple draws per input.
-            if name in self.plan.preview_order and source not in self.plan.preview_order:
-                samples = _first_samples(samples, self.plan.preview_size)
-            inputs[source] = samples
+    def preview_rows(
+        self, evaluated_sets: Mapping[str, ImageSet] | None = None
+    ) -> dict[str, ImageSet]:
+        """Reuse this epoch's images and compute any missing rows at preview size.
 
-        cache[name] = derive_image_set(
-            inputs[spec.source],
-            name=name,
-            spec=spec,
-            image_sets=inputs,
-            seed=self.seed,
-            translator=self.translator,
-        )
-        return cache[name]
+        Pass the image sets returned by evaluate() when also computing metrics.
+        Shared rows keep their full batches. The renderer selects the visible columns.
+        """
+        available = self.fixed_sets.copy()
+        if evaluated_sets is not None:
+            available.update(evaluated_sets)
 
-    def _build(self, names: list[str]) -> dict[str, ImageSet]:
-        if not names:
+        # Only the inputs to extra steps need slicing. Keep all draws made by a
+        # preview translation together when passing them to a later step.
+        preview_inputs = {
+            name: _first_samples(available[name], self.plan.preview_columns)
+            for name in self.plan.preview_input_names
+        }
+        extra_sets = self._derive(self.plan.preview_only_derivations, inputs=preview_inputs)
+        available.update(extra_sets)
+
+        for name, images in extra_sets.items():
+            if name not in self.plan.model_dependent_sets:
+                self.fixed_sets[name] = images
+
+        return {name: available[name] for name in sorted(self.plan.preview_row_names)}
+
+    def _derive(
+        self, derivations: dict[str, Derivation], *, inputs: Mapping[str, ImageSet]
+    ) -> dict[str, ImageSet]:
+        """Apply the plan in order so later steps can use earlier outputs."""
+        if not derivations:
             return {}
-        return {name: self.get(name) for name in track(names, "Deriving image sets")}
 
-    def metric_outputs(self) -> dict[str, ImageSet]:
-        """Return the fresh model outputs needed by the PLB feature cache."""
-        dynamic = [name for name in self.plan.metric_order if name in self.plan.model_dependent]
-        return self._build(dynamic)
+        available = dict(inputs)
+        for name in track(derivations, "Deriving image sets"):
+            if name in self.fixed_sets:
+                available[name] = self.fixed_sets[name]
+                continue
 
-    def preview_sets(self) -> dict[str, ImageSet]:
-        """Build extra grid rows only on epochs scheduled for previews."""
-        self._build(self.plan.preview_order)
-        return {name: self.get(name) for name in sorted(self.plan.preview_rows)}
+            spec = derivations[name]
+            available[name] = derive_image_set(
+                available[spec.source],
+                name=name,
+                spec=spec,
+                image_sets=available,
+                seed=self.seed,
+                runner=self.runner,
+            )
+
+        return {name: available[name] for name in derivations}
 
 
 def derive_image_set(
@@ -197,19 +257,29 @@ def derive_image_set(
     spec: Derivation,
     seed: int,
     image_sets: Mapping[str, ImageSet] | None = None,
-    translator: TranslationRunner | None = None,
+    runner: TranslationRunner | None = None,
 ) -> ImageSet:
     """Create a new image set by applying the configured transforms in order.
 
-    Multiple translations of one image stay together and share its source ID.
+    Args:
+        parent: Source images and their identifiers in sampling order.
+        name: Output set name used to distinguish its sample IDs.
+        spec: Validated steps to run, in YAML order.
+        seed: Shared seed for all transforms on this split.
+        image_sets: Additional batches needed by steps such as background multiplication.
+        runner: Runs the model in batches for translation steps.
+
+    Returns:
+        A batch in source order. Multiple draws for one image stay together
+        and share the original source and group IDs.
     """
     images = parent.images
     for position, step in enumerate(spec.steps):
-        # Hold random draws fixed across strengths for the same source.
+        # Two noise levels applied to the same source should use the same noise pattern.
         step_seed = derive_seed(seed, spec.source, position)
 
         images = apply_transform(
-            images, step, name=name, seed=step_seed, image_sets=image_sets, translator=translator
+            images, step, name=name, seed=step_seed, image_sets=image_sets, runner=runner
         )
 
     draws_per_source = len(images) // len(parent.images)

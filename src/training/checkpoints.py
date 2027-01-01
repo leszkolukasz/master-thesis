@@ -30,7 +30,7 @@ def load_model(path: Path) -> nn.Module:
 def load_translation_model(
     path: Path | None = None, *, run_id: str | None = None, checkpoint_root: Path | None = None
 ) -> TranslationModel:
-    """Load a translator from a path or the best local checkpoint for a run ID."""
+    """Load a translation model from a path or the best local checkpoint for a run ID."""
     if (path is None) == (run_id is None):
         raise ValueError("Provide exactly one of path or run_id")
 

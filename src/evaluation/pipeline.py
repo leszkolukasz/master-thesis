@@ -1,7 +1,6 @@
 """Run the same image comparisons during validation, testing and standalone evaluation."""
 
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,7 +16,7 @@ from src.evaluation.image_sets import ImageSetPlan, ImageSetProvider
 from src.evaluation.runner import TranslationRunner
 from src.evaluation.sampling import sample_image_sets
 from src.schema import EvaluateConfig, ExperimentConfig
-from src.schema.evaluation import EvaluationConfig, TwoSampleEvaluationConfig
+from src.schema.evaluation import EvaluationConfig, TwoSampleEvaluationConfig, comparison_set_names
 from src.schema.training import PreviewConfig
 from src.training.checkpoints import load_translation_model
 from src.utils.device import resolve_device
@@ -50,7 +49,7 @@ def build_evaluator(
 
 
 def load_runner_from_checkpoint(config: EvaluateConfig) -> TranslationRunner | None:
-    """Load the translator for standalone evaluation, or return None for runs without one."""
+    """Build a runner for standalone evaluation. Comparisons without a checkpoint need none."""
     checkpoint = config.checkpoint
     if checkpoint.path is None and checkpoint.run_id is None:
         return None
@@ -95,66 +94,79 @@ class EvaluationOutput:
     image_sets: dict[str, ImageSet]
 
 
-class ModelEvaluator:
-    """Compare the current model against the same reference images across epochs."""
+class EvaluationPipeline:
+    """Prepare images, extract features and score the configured comparisons.
+
+    The image provider keeps the fixed inputs. PLB caches their embeddings.
+    An evaluation returns the images it used so a grid can reuse the translations.
+    """
 
     def __init__(
         self,
         config: EvaluationConfig,
         *,
         comparisons: dict[str, TwoSampleEvaluationConfig],
-        provider: ImageSetProvider,
+        image_provider: ImageSetProvider,
     ) -> None:
-        self.provider = provider
-        self.evaluator = build_evaluator(config, comparisons) if comparisons else None
-        self.cache = build_feature_cache(config, comparisons, provider.fixed)
-
-    @contextmanager
-    def run(self) -> Generator[EvaluationOutput]:
-        """Compute scores and keep the same translations available for optional previews."""
-        with self.provider.evaluation() as images:
-            outputs = images.metric_outputs()
-            results: list[EvaluationResult] = []
-            if self.evaluator is not None:
-                with self.cache.evaluation(outputs) as features:
-                    results = self.evaluator.evaluate(features)
-
-            yield EvaluationOutput(results=results, image_sets=images.fixed | outputs)
+        self.image_provider = image_provider
+        self.evaluator = build_evaluator(config, comparisons)
+        self.feature_cache = build_feature_cache(config, comparisons, image_provider.fixed_sets)
 
     def evaluate(self) -> EvaluationOutput:
-        """Run a single evaluation and return the scores and images used."""
-        with self.run() as output:
-            return output
+        """Generate fresh images, score them and return both scores and images.
+
+        The feature cache drops embeddings of generated images on exit. The caller
+        can still use the images themselves for previews without translating again.
+        """
+        generated_sets = self.image_provider.generate_metric_sets()
+        with self.feature_cache.evaluation(generated_sets) as features:
+            results = self.evaluator.evaluate(features)
+
+        return EvaluationOutput(
+            results=results, image_sets=self.image_provider.fixed_sets | generated_sets
+        )
 
 
-def prepare_evaluator(
+def prepare_image_provider(
     config: ExperimentConfig,
     *,
     split: Literal["validation", "test"],
     comparisons: dict[str, TwoSampleEvaluationConfig],
-    translator: TranslationRunner | None = None,
+    runner: TranslationRunner | None = None,
     preview: PreviewConfig | None = None,
-) -> ModelEvaluator:
-    """Sample a dataset split and prepare an evaluator for the requested comparisons."""
-    requested_image_sets = {
-        name for spec in comparisons.values() for name in (spec.reference, *spec.candidates)
-    }
+) -> ImageSetProvider:
+    """Plan and sample the inputs once for all comparisons and preview grids on a split."""
     plan = ImageSetPlan.build(
         config.evaluation.image_sets,
-        metric_sets=requested_image_sets,
+        comparison_set_names=comparison_set_names(comparisons),
         preview=preview,
-        translator=translator,
+        runner=runner,
     )
     inputs = sample_image_sets(
         config,
         manifest_directory=config.manifest_directory,
         split=split,
-        image_sets=plan.samples,
+        sets_to_sample=plan.sets_to_sample,
     )
-    provider = ImageSetProvider(
+    return ImageSetProvider(
         plan=plan,
         inputs=inputs,
         seed=derive_seed(config.evaluation.seed, split, "transforms"),
-        translator=translator,
+        runner=runner,
     )
-    return ModelEvaluator(config=config.evaluation, comparisons=comparisons, provider=provider)
+
+
+def prepare_evaluation_pipeline(
+    config: ExperimentConfig,
+    *,
+    split: Literal["validation", "test"],
+    comparisons: dict[str, TwoSampleEvaluationConfig],
+    runner: TranslationRunner | None = None,
+) -> EvaluationPipeline:
+    """Prepare a standalone or final test evaluation without training preview grids."""
+    image_provider = prepare_image_provider(
+        config, split=split, comparisons=comparisons, runner=runner
+    )
+    return EvaluationPipeline(
+        config=config.evaluation, comparisons=comparisons, image_provider=image_provider
+    )

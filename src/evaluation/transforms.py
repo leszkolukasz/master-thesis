@@ -27,27 +27,25 @@ class Perturbation(Protocol):
     ) -> Float32[Tensor, "n 1 h w"]: ...
 
 
-def _resolve_translator(
-    step: TranslateConfig, translator: TranslationRunner | None, *, name: str
+def _require_runner(
+    step: TranslateConfig, runner: TranslationRunner | None, *, name: str
 ) -> TranslationRunner:
-    if translator is None:
+    if runner is None:
         raise ValueError(f"Missing translation model for {name}")
-    if step.direction not in translator.directions:
+    if step.direction not in runner.directions:
         raise ValueError(f"Translation model does not support {step.direction} for {name}")
 
-    return translator
+    return runner
 
 
-def validate_transforms(
-    spec: Derivation, *, name: str, translator: TranslationRunner | None
-) -> None:
+def validate_transforms(spec: Derivation, *, name: str, runner: TranslationRunner | None) -> None:
     """Check that the model supports every requested translation direction."""
     if not spec.steps:
         raise ValueError(f"Missing transforms for {name}")
 
     for step in spec.steps:
         if isinstance(step, TranslateConfig):
-            _resolve_translator(step, translator, name=name)
+            _require_runner(step, runner, name=name)
 
 
 @runtime_check
@@ -58,12 +56,12 @@ def apply_transform(
     name: str,
     seed: int,
     image_sets: Mapping[str, ImageSet] | None,
-    translator: TranslationRunner | None,
+    runner: TranslationRunner | None,
 ) -> Float32[Tensor, "m 1 h w"]:
     """Apply one perturbation, background multiplication or translation to a batch."""
     match step:
         case TranslateConfig():
-            runner = _resolve_translator(step, translator, name=name)
+            runner = _require_runner(step, runner, name=name)
             if step.num_samples_per_input is not None:
                 images = images.repeat_interleave(step.num_samples_per_input, dim=0)
 

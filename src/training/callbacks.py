@@ -17,7 +17,9 @@ from loguru import logger
 from rich.progress import Progress
 from torch.optim import Optimizer
 
-from src.evaluation.pipeline import ModelEvaluator, prepare_evaluator
+from external.PLB.evaluation.src.plbevaluation.evaluator import EvaluationResult
+from src.evaluation.image_sets import ImageSetProvider
+from src.evaluation.pipeline import EvaluationPipeline, prepare_image_provider
 from src.evaluation.reporting import log_previews
 from src.evaluation.runner import TranslationRunner
 from src.nn.translation import TranslationModel
@@ -303,16 +305,17 @@ class ValidationMetrics(Callback):
     def __init__(self, *, config: TrainConfig, tracker: ExperimentTracker) -> None:
         self.config = config
         self.tracker = tracker
-        self.evaluator: ModelEvaluator | None = None
+        self.image_provider: ImageSetProvider | None = None
+        self.pipeline: EvaluationPipeline | None = None
 
     def on_validation_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         if trainer.sanity_checking:
             return
 
-        preview = self.tracker.run_id is not None and self.config.preview.scheduled(
+        show_preview = self.tracker.run_id is not None and self.config.preview.scheduled(
             trainer.current_epoch + 1, self.config.train.max_epochs
         )
-        if not self.config.validation and not preview:
+        if not self.config.validation and not show_preview:
             return
 
         if not isinstance(pl_module, Task) or not isinstance(
@@ -322,35 +325,53 @@ class ValidationMetrics(Callback):
 
         with seeded(self.config.evaluation.seed):
             start = perf_counter()
-            if self.evaluator is None:
-                runner = TranslationRunner(
-                    model=pl_module.inference_model,
-                    batch_size=self.config.evaluation.batch_size,
-                    device=str(pl_module.device),
+            if self.image_provider is None:
+                self.image_provider = self._prepare_images(
+                    pl_module.inference_model, pl_module.device
                 )
-                self.evaluator = prepare_evaluator(
-                    self.config,
-                    split="validation",
-                    comparisons=self.config.validation_comparisons,
-                    preview=self.config.preview if self.tracker.run_id is not None else None,
-                    translator=runner,
-                )
-
-            with self.evaluator.run() as output:
+                # Preview-only training needs images but no metrics or feature extractors.
                 if self.config.validation:
-                    scores = output.results
-                    names = {score.evaluation for score in scores}
-                    if len(names) != len(scores) or names != self.config.validation.keys():
-                        raise ValueError("Expected exactly one score per validation entry")
-
-                    metrics = {f"val/{score.evaluation}": score.value for score in scores}
-                    metrics["perf/val_metric_s"] = perf_counter() - start
-                    pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
-
-                if preview:
-                    log_previews(
-                        self.evaluator.provider.preview_sets(),
-                        preview=self.config.preview,
-                        tracker=self.tracker,
-                        step=trainer.current_epoch,
+                    self.pipeline = EvaluationPipeline(
+                        config=self.config.evaluation,
+                        comparisons=self.config.validation_comparisons,
+                        image_provider=self.image_provider,
                     )
+
+            evaluated_sets = None
+            if self.pipeline is not None:
+                output = self.pipeline.evaluate()
+                evaluated_sets = output.image_sets
+                self._log_scores(pl_module, output.results, elapsed=perf_counter() - start)
+
+            if show_preview:
+                log_previews(
+                    self.image_provider.preview_rows(evaluated_sets),
+                    preview=self.config.preview,
+                    tracker=self.tracker,
+                    step=trainer.current_epoch,
+                )
+
+    def _prepare_images(self, model: TranslationModel, device: torch.device) -> ImageSetProvider:
+        runner = TranslationRunner(
+            model=model,
+            batch_size=self.config.evaluation.batch_size,
+            device=str(device),
+        )
+        return prepare_image_provider(
+            self.config,
+            split="validation",
+            comparisons=self.config.validation_comparisons,
+            preview=self.config.preview if self.tracker.run_id is not None else None,
+            runner=runner,
+        )
+
+    def _log_scores(
+        self, pl_module: LightningModule, scores: list[EvaluationResult], *, elapsed: float
+    ) -> None:
+        names = {score.evaluation for score in scores}
+        if len(names) != len(scores) or names != self.config.validation.keys():
+            raise ValueError("Expected exactly one score per validation entry")
+
+        metrics = {f"val/{score.evaluation}": score.value for score in scores}
+        metrics["perf/val_metric_s"] = elapsed
+        pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)

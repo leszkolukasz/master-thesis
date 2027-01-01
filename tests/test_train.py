@@ -12,8 +12,12 @@ from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 from PIL import Image
 
-from src.evaluation.image_sets import derivation_order
-from src.evaluation.pipeline import load_runner_from_checkpoint, prepare_evaluator
+from src.evaluation.image_sets import ImageSetPlan
+from src.evaluation.pipeline import (
+    load_runner_from_checkpoint,
+    prepare_evaluation_pipeline,
+    prepare_image_provider,
+)
 from src.evaluation.runner import TranslationRunner
 from src.nn.uvcgan import UVCGAN
 from src.schema import TrainConfig, register_configs
@@ -53,7 +57,7 @@ def train_config(*overrides: str) -> TrainConfig:
 
 
 def test_task_selects_overridable_model() -> None:
-    from src.schema.translators import UVCGANConfig
+    from src.schema.models import UVCGANConfig
 
     config = train_config(
         "task=uvcgan_train",
@@ -104,7 +108,7 @@ def test_invalid_trainer_options(override: str) -> None:
 def test_uvcgan_matches_plb_in_both_directions() -> None:
     from external.PLB.common.abstract_model import init_weights
     from external.PLB.uvcgan.models.generator.vitunet import ViTUNetGenerator
-    from src.schema.translators import UVCGANConfig
+    from src.schema.models import UVCGANConfig
 
     spec = train_config().model
     assert isinstance(spec, UVCGANConfig)
@@ -345,7 +349,7 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     test_encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
     with (
         patch("timm.create_model", side_effect=[validation_encoder, test_encoder]) as encoder,
-        patch("src.evaluation.image_sets.derivation_order", wraps=derivation_order) as order,
+        patch.object(ImageSetPlan, "build", wraps=ImageSetPlan.build) as build_plan,
         patch.object(validation_encoder, "forward", wraps=validation_encoder.forward) as encode,
         patch.object(
             TranslationRunner, "from_checkpoint", wraps=TranslationRunner.from_checkpoint
@@ -358,7 +362,7 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     assert {"manifest/sha256", "git/commit", "git/dirty", "plb/commit", "plb/dirty"} <= (
         params.keys()
     )
-    assert order.call_count == 2  # Once for validation and once for test.
+    assert build_plan.call_count == 2  # Once for validation and once for test.
     assert encoder.call_count == 2
     # One fixed reference batch and one fresh generated batch per epoch.
     assert encode.call_count == 1 + config.train.max_epochs
@@ -467,21 +471,19 @@ def test_validation_only_loads_requested_samples(tmp_path: Path) -> None:
     # The full unused sets would exceed the available validation data.
     sampled["backgrounds"].replacement = False
     runner = Mock(spec=TranslationRunner, directions={"forward", "reverse"})
-    encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
-    with patch("timm.create_model", return_value=encoder):
-        metrics_only = prepare_evaluator(
-            config, split="validation", comparisons=config.validation_comparisons, translator=runner
-        )
-        with_preview = prepare_evaluator(
-            config,
-            split="validation",
-            comparisons=config.validation_comparisons,
-            translator=runner,
-            preview=config.preview,
-        )
+    metrics_only = prepare_image_provider(
+        config, split="validation", comparisons=config.validation_comparisons, runner=runner
+    )
+    with_preview = prepare_image_provider(
+        config,
+        split="validation",
+        comparisons=config.validation_comparisons,
+        runner=runner,
+        preview=config.preview,
+    )
 
-    fixed = metrics_only.provider.fixed
-    preview = with_preview.provider.fixed
+    fixed = metrics_only.fixed_sets
+    preview = with_preview.fixed_sets
     assert set(fixed) == {"synthetic", "real_reference"}
     assert set(preview) == {"synthetic", "real_reference", "real"}
     assert len(preview["real"].images) == config.preview.num_samples
@@ -513,11 +515,11 @@ def test_cache_follows_translation_dependencies(tmp_path: Path) -> None:
         patch("timm.create_model", return_value=encoder),
         patch.object(encoder, "forward", wraps=encoder.forward) as encode,
     ):
-        evaluator = prepare_evaluator(
-            config, split="test", comparisons={"noise": comparison}, translator=runner
+        pipeline = prepare_evaluation_pipeline(
+            config, split="test", comparisons={"noise": comparison}, runner=runner
         )
-        first = evaluator.evaluate()
-        second = evaluator.evaluate()
+        first = pipeline.evaluate()
+        second = pipeline.evaluate()
 
     assert first.image_sets["noisy"] is second.image_sets["noisy"]
     assert not torch.equal(first.image_sets["blurred"].images, second.image_sets["blurred"].images)

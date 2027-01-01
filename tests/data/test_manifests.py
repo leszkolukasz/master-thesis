@@ -16,7 +16,7 @@ from src.data.manifests import (
 )
 from src.evaluation.sampling import sample_background_sets
 from src.schema import PrepareConfig
-from src.schema.image_sets import ImageSetsConfig, SampledImageSetConfig
+from src.schema.image_sets import SampledImageSetConfig
 from tests.test_prepare import prepare_config
 
 
@@ -147,7 +147,6 @@ def test_random_splits_and_background_draws(config: PrepareConfig) -> None:
     assert prepare(config) == directory
 
     spec = SampledImageSetConfig(dataset="backgrounds", num_samples=12, replacement=True)
-    image_sets = ImageSetsConfig(sampled={"textures": spec})
 
     def draw() -> ImageSet:
         return sample_background_sets(
@@ -155,7 +154,7 @@ def test_random_splits_and_background_draws(config: PrepareConfig) -> None:
             seed=config.manifest.seed,
             manifest_directory=directory,
             split="validation",
-            image_sets=image_sets,
+            sets_to_sample={"textures": spec},
         )["textures"]
 
     first = draw()

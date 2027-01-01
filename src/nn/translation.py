@@ -6,12 +6,12 @@ import torch
 from jaxtyping import Float32
 from torch import Tensor, nn
 
-from src.schema.translators import Direction
+from src.schema.models import Direction
 from src.utils.typecheck import runtime_check
 
 
 class TranslationModel(nn.Module, ABC):
-    """A model that translates images between domains in one or more directions."""
+    """Translate one batch on the model device. TranslationRunner handles batching and seeding."""
 
     directions: frozenset[Direction]
 

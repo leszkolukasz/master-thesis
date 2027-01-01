@@ -63,7 +63,7 @@ def test_data_streams(tmp_path: Path) -> None:
             config,
             manifest_directory=config.manifest_directory,
             split="validation",
-            image_sets=config.evaluation.image_sets,
+            sets_to_sample=config.evaluation.image_sets.sampled,
         )
         return {name: samples.sample_ids for name, samples in inputs.image_sets.items()}
 

@@ -71,6 +71,15 @@ class TwoSampleEvaluationConfig:
     metrics: dict[str, list[str]] = MISSING
 
 
+def comparison_set_names(comparisons: dict[str, TwoSampleEvaluationConfig]) -> set[str]:
+    """Collect direct references and candidates before resolving their dependencies."""
+    names: set[str] = set()
+    for comparison in comparisons.values():
+        names.add(comparison.reference)
+        names.update(comparison.candidates)
+    return names
+
+
 @dataclass
 class TwoSampleValidationConfig:
     """Compare one candidate with a reference to track a single score across epochs."""

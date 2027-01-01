@@ -1,4 +1,4 @@
-"""Batched inference shared by deterministic and stochastic image translators."""
+"""Batched inference shared by deterministic and stochastic translation models."""
 
 from pathlib import Path
 
@@ -7,13 +7,13 @@ from jaxtyping import Float32
 from torch import Tensor
 
 from src.nn.translation import TranslationModel
-from src.schema.translators import Direction
+from src.schema.models import Direction
 from src.training.checkpoints import load_translation_model
 from src.utils.typecheck import runtime_check
 
 
 class TranslationRunner:
-    """Translate image sets in batches for evaluation.
+    """Run a TranslationModel on a collection of images and return the results on CPU.
 
     The runner moves the supplied model to the selected device and switches it
     to evaluation mode.
@@ -29,7 +29,7 @@ class TranslationRunner:
 
     @classmethod
     def from_checkpoint(cls, path: Path, *, batch_size: int, device: str) -> "TranslationRunner":
-        """Build a translator from a training checkpoint for use in evaluation."""
+        """Load the translation model and prepare it for batched inference."""
         model = load_translation_model(path)
 
         return cls(model=model, batch_size=batch_size, device=device)
@@ -47,7 +47,7 @@ class TranslationRunner:
         The seed controls random sampling across the entire call, including all batches.
         """
         if direction not in self.directions:
-            raise ValueError(f"Translator does not support {direction}")
+            raise ValueError(f"Translation model does not support {direction}")
 
         # Use one random stream per call so separate batches never restart the same draw.
         rng = torch.Generator(device=self.device).manual_seed(seed)
@@ -58,10 +58,12 @@ class TranslationRunner:
                     batch.to(self.device), direction=direction, rng=rng
                 )
                 if result.shape != batch.shape or result.dtype != torch.float32:
-                    raise ValueError("Translator must preserve batch shape and float32 dtype")
+                    raise ValueError(
+                        "Translation model must preserve batch shape and float32 dtype"
+                    )
                 batches.append(result.cpu())
 
         translated = torch.cat(batches)
         if not ((translated >= 0) & (translated <= 1)).all():
-            raise ValueError("Translator must return finite image intensities in [0, 1]")
+            raise ValueError("Translation model must return finite image intensities in [0, 1]")
         return translated

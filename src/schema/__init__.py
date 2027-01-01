@@ -24,7 +24,9 @@ from src.schema.evaluation import (
     PolynomialKernelConfig,
     TwoSampleEvaluationConfig,
     TwoSampleValidationConfig,
+    comparison_set_names,
 )
+from src.schema.models import CheckpointConfig, ModelConfig, UVCGANConfig
 from src.schema.tracker import (
     MLFlowTrackerConfig,
     NullTrackerConfig,
@@ -38,7 +40,6 @@ from src.schema.training import (
     TrainingConfig,
     UVCGANTrainTaskConfig,
 )
-from src.schema.translators import CheckpointConfig, ModelConfig, UVCGANConfig
 
 
 @dataclass
@@ -105,11 +106,7 @@ class EvaluateConfig(ExperimentConfig):
             raise ValueError("Expected a nonnegative preview size")
 
         self.evaluation.validate_comparisons(self.comparisons)
-        requested = {
-            name
-            for comparison in self.comparisons.values()
-            for name in (comparison.reference, *comparison.candidates)
-        }
+        requested = comparison_set_names(self.comparisons)
         self.evaluation.image_sets = self.evaluation.image_sets.select(requested)
 
         has_path = self.checkpoint.path is not None
