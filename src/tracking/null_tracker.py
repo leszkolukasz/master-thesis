@@ -34,8 +34,8 @@ class NullTracker:
     def log_hyperparams(self, params: dict[str, Any]) -> None:
         pass
 
-    def log_image(self, image: Image.Image, *, name: str) -> None:
-        """Record an in-memory preview without writing a local export."""
+    def log_image(self, image: Image.Image, *, name: str, step: int | None = None) -> None:
+        """Record a standalone image or a preview at the given zero-based epoch."""
         pass
 
     def log_artifact(self, path: str) -> None:

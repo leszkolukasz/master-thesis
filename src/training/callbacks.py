@@ -2,7 +2,7 @@
 
 Tasks and callbacks use Lightning's log() and log_dict() to record values. With
 logger=False, Lightning still makes epoch values available in trainer.callback_metrics.
-TrainingRun reads that dictionary and sends it to the configured experiment tracker.
+EpochMetricsLogger reads that dictionary and sends it to the configured experiment tracker.
 """
 
 from dataclasses import asdict, dataclass, field
@@ -24,6 +24,7 @@ from src.nn.translation import TranslationModel
 from src.schema import TrainConfig
 from src.tasks import Task
 from src.tracking.protocol import ExperimentTracker
+from src.training.previews import ValidationPreviews
 from src.utils.seeding import RNGState, capture_rng_state, restore_rng_state, seeded
 
 
@@ -110,7 +111,7 @@ class OptimizationMetrics(Callback):
                 torch.nn.utils.get_total_norm(gradients),
                 on_step=False,
                 on_epoch=True,
-                batch_size=1, # Don't weight by batch size.
+                batch_size=1,  # Don't weight by batch size.
                 logger=False,
             )
 
@@ -223,20 +224,14 @@ class PerformanceMetrics(Callback):
         pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
 
 
-class TrainingRun(Callback):
-    """Send the epoch results to the tracker and save what we need to resume training.
+class TrainingState(Callback):
+    """Save run settings and random generator states so training can resume.
 
-    Each checkpoint stores the run ID, model and task settings, preprocessing, data
-    manifest digest, training seed and random generator states. On resume, check that
-    the run and settings match, then restore randomness before the next epoch starts.
+    On resume, check that the run, data and settings match the checkpoint.
+    Restore the random generator states just before the next epoch starts.
     """
 
-    def __init__(
-        self, *, config: TrainConfig, tracker: ExperimentTracker, manifest_digest: str
-    ) -> None:
-        self.tracker = tracker
-        self.monitor = config.train.monitor
-        self.mode = config.train.mode
+    def __init__(self, *, config: TrainConfig, run_id: str | None, manifest_digest: str) -> None:
         self.resume_rng: RNGState | None = None
         self.metadata = {
             "train_seed": config.train.seed,
@@ -244,7 +239,7 @@ class TrainingRun(Callback):
             "task_config": asdict(config.task),
             "preprocessing": asdict(config.preprocessing),
             "manifest_sha256": manifest_digest,
-            "run_id": tracker.run_id,
+            "run_id": run_id,
         }
 
     def on_train_epoch_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
@@ -269,16 +264,24 @@ class TrainingRun(Callback):
             if checkpoint[key] != self.metadata[key]:
                 raise ValueError(f"Cannot resume with different {key}")
 
+
+class EpochMetricsLogger(Callback):
+    """Send the epoch's metrics to the tracker and show a summary in the terminal."""
+
+    def __init__(self, *, tracker: ExperimentTracker, best_checkpoint: ModelCheckpoint) -> None:
+        self.tracker = tracker
+        self.best_checkpoint = best_checkpoint
+
     def on_train_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         metrics = {key: float(value) for key, value in trainer.callback_metrics.items()}
+        monitor = self.best_checkpoint.monitor
 
-        if self.monitor in metrics:
+        if monitor is not None and monitor in metrics:
             # Lightning updates the best checkpoint after this hook.
-            current = metrics[self.monitor]
-            checkpoint = trainer.checkpoint_callback
-            best = checkpoint.best_model_score if isinstance(checkpoint, ModelCheckpoint) else None
+            current = metrics[monitor]
+            best = self.best_checkpoint.best_model_score
             metrics["monitor"] = current
-            select_best = min if self.mode == "min" else max
+            select_best = min if self.best_checkpoint.mode == "min" else max
             metrics["monitor/best"] = (
                 select_best(float(best), current) if best is not None else current
             )
@@ -297,41 +300,67 @@ class TrainingRun(Callback):
 
 
 class ValidationMetrics(Callback):
-    """Run the configured image comparisons after each validation pass."""
+    """Compute validation scores and periodically show the images used to obtain them.
 
-    def __init__(self, config: TrainConfig) -> None:
+    The runner references the live model. Only the inputs and evaluator are kept
+    between epochs. Each preview uses the current epoch's translations.
+    """
+
+    def __init__(self, *, config: TrainConfig, tracker: ExperimentTracker) -> None:
         self.config = config
+        self.tracker = tracker
         self.evaluation: ModelEvaluator | None = None
+        self.previews: ValidationPreviews | None = None
+        self.runner: TranslationRunner | None = None
 
     def on_validation_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         if trainer.sanity_checking:
             return
+
+        preview = self.tracker.run_id is not None and self.config.preview.scheduled(
+            trainer.current_epoch + 1, self.config.train.max_epochs
+        )
+        if not self.config.validation and not preview:
+            return
+
         if not isinstance(pl_module, Task) or not isinstance(
             pl_module.inference_model, TranslationModel
         ):
             raise TypeError("Image evaluation requires a translation task")
 
-        start = perf_counter()
         with seeded(self.config.evaluation.seed):
-            if self.evaluation is None:
-                # The runner references the live model, whose weights change in place.
-                runner = TranslationRunner(
+            if self.runner is None:
+                self.runner = TranslationRunner(
                     model=pl_module.inference_model,
                     batch_size=self.config.evaluation.batch_size,
                     device=str(pl_module.device),
                 )
-                self.evaluation = prepare_evaluation(
-                    self.config,
-                    split="validation",
-                    comparisons=self.config.validation,
-                    translator=runner,
-                )
 
-            scores = self.evaluation.evaluate().results
+            images = {}
+            if self.config.validation:
+                start = perf_counter()
+                if self.evaluation is None:
+                    self.evaluation = prepare_evaluation(
+                        self.config,
+                        split="validation",
+                        comparisons=self.config.validation_comparisons,
+                        translator=self.runner,
+                    )
 
-        metrics = {
-            f"validation/{s.evaluation}/{s.candidate}/{s.extractor}/{s.metric}": s.value
-            for s in scores
-        }
-        metrics["perf/val_metric_s"] = perf_counter() - start
-        pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
+                output = self.evaluation.evaluate()
+                images = output.image_sets
+                scores = output.results
+                names = {score.evaluation for score in scores}
+                if len(names) != len(scores) or names != self.config.validation.keys():
+                    raise ValueError("Expected exactly one score per validation entry")
+
+                metrics = {f"val/{score.evaluation}": score.value for score in scores}
+                metrics["perf/val_metric_s"] = perf_counter() - start
+                pl_module.log_dict(metrics, on_step=False, on_epoch=True, logger=False)
+
+            if preview:
+                if self.previews is None:
+                    self.previews = ValidationPreviews(
+                        config=self.config, translator=self.runner, tracker=self.tracker
+                    )
+                self.previews.log(images, step=trainer.current_epoch)

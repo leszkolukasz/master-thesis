@@ -61,9 +61,14 @@ class WandbTracker:
     def log_hyperparams(self, params: dict[str, Any]) -> None:
         self._run.config.update(params, allow_val_change=True)
 
-    def log_image(self, image: Image.Image, *, name: str) -> None:
+    def log_image(self, image: Image.Image, *, name: str, step: int | None = None) -> None:
         """Record an image directly in the run history."""
-        self._run.log({name: wandb.Image(image)})
+        data = {name: wandb.Image(image)}
+        if step is None:
+            self._run.log(data)
+        else:
+            # EpochMetricsLogger commits previews and scalars together at the end of the epoch.
+            self._run.log(data, step=step, commit=False)
 
     def log_artifact(self, path: str) -> None:
         self._run.save(path, policy="now")

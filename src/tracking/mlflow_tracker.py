@@ -102,9 +102,12 @@ class MLFlowTracker:
         if new_params:
             mlflow.log_params(new_params)
 
-    def log_image(self, image: Image.Image, *, name: str) -> None:
-        """Record an in-memory preview without writing a local export."""
-        mlflow.log_image(image, artifact_file=f"{name}.png")
+    def log_image(self, image: Image.Image, *, name: str, step: int | None = None) -> None:
+        """Record a standalone image or a preview at the given zero-based epoch."""
+        if step is None:
+            mlflow.log_image(image, artifact_file=f"{name}.png")
+        else:
+            mlflow.log_image(image, key=name, step=step)
 
     def log_artifact(self, path: str) -> None:
         mlflow.log_artifact(path)

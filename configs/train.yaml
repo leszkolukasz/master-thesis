@@ -14,6 +14,11 @@ tags:
 
 initialization: {}
 
+preview:
+  every_n_epochs: 5
+  num_samples: 8
+  grids: {}
+
 train:
   seed: 42
   accelerator: auto
@@ -39,13 +44,14 @@ evaluation:
           - type: translate
             direction: forward
 
+# Each entry logs one scalar under val/<name>.
 validation:
-  realism:
+  dino_mmd:
     type: two_sample
     reference: real_reference
-    candidates: [generated]
-    metrics:
-      dino: [gaussian_mmd]
+    candidate: generated
+    extractor: dino
+    metric: gaussian_mmd
 
 test:
   realism:

@@ -242,3 +242,27 @@ def test_common_sample_budget_allows_individual_overrides() -> None:
     sampled = config.evaluation.image_sets.sampled
     assert sampled["real"].num_samples == sampled["real_reference"].num_samples == 8
     assert sampled["synthetic"].num_samples == sampled["backgrounds"].num_samples == 16
+
+
+def test_tracker_preview_steps() -> None:
+    from PIL import Image
+
+    image = Image.new("L", (4, 4))
+    with patch("wandb.init") as start_run:
+        tracker = typed_instantiate[ExperimentTracker](evaluate_config("tracker=wandb").tracker)
+        tracker.log_image(image, name="preview/forward", step=4)
+        tracker.log_metrics({"monitor": 0.4}, step=4)
+        assert [call.kwargs for call in start_run.return_value.log.call_args_list] == [
+            {"step": 4, "commit": False},
+            {"step": 4, "commit": True},
+        ]
+
+    with (
+        patch("mlflow.log_image") as log_image,
+        patch("mlflow.set_tracking_uri"),
+        patch("mlflow.set_experiment"),
+        patch("mlflow.start_run"),
+    ):
+        tracker = typed_instantiate[ExperimentTracker](evaluate_config("tracker=mlflow").tracker)
+        tracker.log_image(image, name="preview/forward", step=4)
+        log_image.assert_called_once_with(image, key="preview/forward", step=4)

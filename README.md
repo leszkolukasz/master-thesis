@@ -1,136 +1,176 @@
 # Unpaired Image-to-Image Translation for Parameter Estimation in Plastid Crystalline Structures
 
-This is the repo for my master's thesis which extends an ongoing research project at University of Warsaw (PLB Project). In short, the goal is to evaluate different generative models for unpaired image-to-image translation problem between synthetic images and transmission electron microscopy (TEM) images of prolamellar body (PLB).
-See `PRODUCT.md` for more details.
+My master's thesis extends the PLB project at the University of Warsaw.
+I compare generative models that translate simulated prolamellar bodies (PLBs)
+into realistic transmission electron microscopy (TEM) images.
 
+See [PRODUCT.md](PRODUCT.md) for the research description and
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) for the data, training and evaluation pipelines.
 
 ## Setup
 
-Install uv and Just, then run these commands from the project root.
+Install uv and Just. You need SSH access to the private PLB repository.
 
 ```bash
+git submodule update --init --recursive
 uv sync --locked
 just install-hooks
 ```
 
-To work with the upstream code (official PLB project code), initialize the pinned submodules.
-
-```bash
-git submodule update --init --recursive
-```
-
 ## Data
 
-Download the ICM data subset. As it lacks synthetic test dataset, generate it locally.
-Then build the frozen manifest to guarantee reproducibility.
-
-`just download` requires `rsync` and an authenticated SSH alias named `icm`.
+Training and evaluation share the same data splits. Prepare them once for local development.
 
 ```bash
-just download
-just generate_spire
-just prepare
+just download        # Download the PLB subset from ICM
+just generate_spire  # Generate the missing synthetic test set
+just prepare         # Freeze train, validation and test splits
 ```
 
-Preparation verifies the download checksums and writes the manifest (by default) under
-`data/manifests/`. For a smaller local synthetic subset:
+- `download` copies TEM crops, backgrounds and a subset of synthetic images.
+  It requires rsync and SSH access to ICM. Use `just download --help` for options. *Note*: This command does not use hydra hence CLI syntax is different.
+- `generate_spire` builds SPIRE locally. Install CMake, C/C++ compilers and development
+  files for Python, pybind11, libpng, GMP and OpenBLAS.
+- `prepare` reads from `dataset.root` and writes the split manifest to `${storage.manifests}/${manifest_name}/`.
+
+For a smaller subset, use a fresh directory and a separate manifest.
 
 ```bash
 just download --output data/small --train 512 --validation 256
 just generate_spire dataset.root=data/small
-just prepare dataset.root=data/small
+just prepare dataset.root=data/small manifest_name=small
 ```
+
+Pass `dataset.root=data/small manifest_name=small` to training and evaluation as well.
 
 ## Configuration
 
-Experiments are configured with Hydra YAML files in `configs/`. Shared defaults live in
-`base.yaml` and `base_evaluation.yaml`. Each script has its own root config, and the
-configuration is validated against typed schemas in `src/schema/` before models are loaded.
-See [Architecture](docs/ARCHITECTURE.md) for details.
+Each Hydra command starts from its own YAML file in [configs/](configs/).
+Follow its `defaults` list to find the settings it imports.
 
-Main config groups:
+Use `group=option` to select a preset and `key.subkey=value` to override a setting.
 
-| Group | Options |
-| --- | --- |
-| `task` | `uvcgan_train` |
-| `model` | `uvcgan` |
-| `dataset` | `plb_dev` (default local subset), `plb` (full data) |
-| `extractors` | `dinov2`, `cem` |
-| `metrics` | `gaussian_mmd`, `polynomial_mmd` |
-| `tracker` | `mlflow` (default), `wandb`, `none` |
+```bash
+just train --help                       # List config groups and options
+just train tracker=none --cfg job       # Show the composed training config
+just evaluate evaluation.num_samples=128 --cfg job
+```
 
-Task group is most important for training as it defines a full training (or pretraining) loop.
+## Training
 
-## Running
-
-### Single run
-
-Any config value can be overridden from the command line. Use `tracker=none` for a quiet
-local run without an experiment tracker.
+Choose a [task](configs/task/) to select the model, training objective, losses and optimizers.
+[train.yaml](configs/train.yaml) defines the default training loop, validation scores and test comparisons.
+The task can override these settings.
 
 ```bash
 just train
-just train tracker=none train.max_epochs=2
-just train tracker=wandb train.precision=16-mixed
-just evaluate tracker=none
+just train tracker=wandb train.precision=16-mixed preview.every_n_epochs=2
+```
+
+### Example with UVCGAN
+
+For a short [UVCGAN](configs/task/uvcgan_train.yaml) run, limit training to two epochs
+and remove the `realism` comparison set to skip testing while tuning.
+
+```bash
+just train task=uvcgan_train train.max_epochs=2 tracker=none '~test.realism'
 ```
 
 ### Hydra multirun
 
-Comma-separated values launch a grid of independent runs:
+Pass comma-separated values to run every combination of settings.
 
 ```bash
 just train --multirun \
-  task=uvcgan_train train.seed=42,43,44 \
-  train.max_epochs=10 \
-  tracker.group=uvcgan_seeds \
-  tracker.group_description="Compare UVCGAN training seeds"
+  train.seed=42,43,44 train.batch_size=8,16 \
+  tracker.group=batch_sizes \
+  tracker.group_description="Compare two batch sizes across three training seeds" \
+  '~test.realism'
 ```
 
-Vary `train.seed` to repeat training while keeping the evaluation samples and perturbations
-fixed. Set `evaluation.seed` to change those draws. The data preparation commands use
-`manifest.seed` for the split and `spire.seed` for synthetic test data.
+Set `tracker.group` to give the multirun a clear name in the tracker.
+Use `tracker.group_description` to explain what you're comparing.
 
-Use `train.deterministic=true` to request deterministic PyTorch algorithms. To resume at
-an epoch boundary, set `train.resume_from` to the path of `last.ckpt` and keep the original
-`train.seed`. Older checkpoints without RNG state can still supply weights for inference
-or initialization.
+### Resuming training
 
-Pass `tracker.group` to set a clear group name. Resuming a run keeps its existing group.
+You can resume an interrupted run from the last completed epoch or extend a finished run.
+Pass `last.ckpt` to `train.resume_from` and keep the original training seed and tracker.
 
-### Evaluation
+`train.max_epochs` sets the total number of epochs. If the run completed 12 epochs,
+the command below trains for 8 more.
 
-Evaluation is a customizable comparision pipeline. It can:
+```bash
+just train train.resume_from=checkpoints/RUN_ID/last.ckpt train.max_epochs=20
+```
 
-- compare two datasets using various metrics such as: $\text{MMD}^2$
+### Initializing from pretrained weights
+
+You can start a new run with weights from a previous checkpoint.
+This example initializes only the forward generator in UVCGAN.
+
+```bash
+just train task=uvcgan_train +initialization@initialization.synthetic_to_tem=module \
+  initialization.synthetic_to_tem.checkpoint=checkpoints/RUN_ID/best.ckpt \
+  initialization.synthetic_to_tem.source_module=synthetic_to_tem
+```
+
+## Evaluation
+
+[Standalone evaluation](configs/evaluate.yaml) runs *comparision sets* on selected data split.
+You can fully customize those sets and run many at once. Each comparision set defines a reference set, candidate sets and metrics for each feature extractor.
 
 ```bash
 just evaluate
-just evaluate checkpoint.run_id=RUN_ID
-just evaluate checkpoint.path=checkpoints/RUN_ID/best.ckpt
+just evaluate split=validation evaluation.num_samples=128
 ```
 
+### Example with TEM images
+
+Compare real, noisy and blurred TEM images against a separate TEM reference.
+Use Gaussian MMD² on DINOv2 features.
+
+```bash
+just evaluate 'comparisons.realism.candidates=[real,real_noisy,real_blurred]' \
+  'comparisons.realism.metrics.dino=[gaussian_mmd]'
+```
+
+### Evaluating a trained model
+
+You can compare a trained model's translations with real images and the original synthetic inputs.
+Include the translated set (`generated` here) and provide a local run ID or checkpoint path.
+
+```bash
+just evaluate checkpoint.run_id=RUN_ID \
+  'comparisons.realism.candidates=[real,synthetic,generated]'
+
+just evaluate checkpoint.path=checkpoints/RUN_ID/best.ckpt split=test \
+  'comparisons.realism.candidates=[real,synthetic,generated]'
+```
+
+See [Evaluation](docs/ARCHITECTURE.md#evaluation) for custom image sets and comparisons.
 
 ## Outputs
 
-Every run writes to `outputs/<date>/<time>/` (Hydra config, logs and artifacts such as
-`artifacts/results.csv`). Metrics and hyperparameters go to the selected tracker
-(`mlflow` stores runs in `mlflow.db`). Checkpoints are saved as `best.ckpt` and `last.ckpt`
-under `storage.checkpoints/<tracker run id>/`; with `tracker=none` they go to the run's
-`checkpoints/` directory instead.
+Hydra saves the config and logs in the run directory.
+Test and standalone evaluation write scores to `artifacts/results.csv` there.
+
+Training saves `best.ckpt` and `last.ckpt` under `${storage.checkpoints}/<run_id>/`.
+With tracking disabled, look in `checkpoints/` inside the run directory.
+
+The tracker stores training curves, image previews and comparison plots.
+Open the local MLflow UI with
+
+```bash
+uv run mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
 
 ## Development
 
 ```bash
 just format
-just check
-just test
-just ci  # lint, format check, types and tests
-```
-
-Optional PLB parity checks:
-
-```bash
-just test-plb       # offline fixture parity tests
-just test-plb-real  # parity against local real PLB data
+just check          # Type checks
+just test           # Offline tests
+just ci             # Lint, formatting, types and tests
+just test-plb       # PLB parity on offline fixtures
+just test-plb-real  # PLB parity on local data
 ```

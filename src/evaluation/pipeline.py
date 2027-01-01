@@ -109,7 +109,11 @@ class ModelEvaluator:
         seed: int,
         translator: TranslationRunner | None,
     ) -> None:
-        self.graph = config.image_sets
+        # Preview-only translations should never run over the full metric batches.
+        requested = {
+            name for spec in comparisons.values() for name in (spec.reference, *spec.candidates)
+        }
+        self.graph = config.image_sets.select(requested)
         self.order = derivation_order(self.graph, translator=translator)
         self.seed = seed
         self.inputs = inputs

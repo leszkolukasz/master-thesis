@@ -176,6 +176,7 @@ def training_fixture(tmp_path: Path) -> TrainConfig:
         dataset=manifest_config.dataset,
         storage=manifest_config.storage,
     )
+    config.preview.num_samples = 2
     config.storage.checkpoints = tmp_path / "weights"
     return config
 
@@ -323,7 +324,10 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     config = training_fixture(tmp_path)
     config.evaluation.device = "cpu"
     config.train.max_epochs = 2
-    config.train.monitor = "validation/realism/generated/dino/gaussian_mmd"
+    config.validation["fidelity/polynomial"] = replace(
+        config.validation["dino_mmd"], metric="polynomial_mmd"
+    )
+    config.train.monitor = "val/dino_mmd"
     config.train.mode = "max"  # Exercise the opposite direction from the default loss monitor.
     for sample in config.evaluation.image_sets.sampled.values():
         sample.num_samples = 2
@@ -354,6 +358,8 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
     assert load.call_args.args[0] == tmp_path / "checkpoints/best.ckpt"
     assert len(tracker.log_metrics.call_args_list) == 2
     assert all(call.args[0]["perf/val_metric_s"] > 0 for call in tracker.log_metrics.call_args_list)
+    for call in tracker.log_metrics.call_args_list:
+        assert {"val/dino_mmd", "val/fidelity/polynomial", "val/loss/cycle"} <= call.args[0].keys()
     scores = [call.args[0][config.train.monitor] for call in tracker.log_metrics.call_args_list]
     best = torch.load(tmp_path / "checkpoints/best.ckpt", map_location="cpu", weights_only=True)
     assert best["epoch"] == scores.index(max(scores))
@@ -372,3 +378,70 @@ def test_epoch_without_validation(tmp_path: Path) -> None:
     metrics = tracker.log_metrics.call_args.args[0]
     assert metrics["perf/train_samples_per_s"] > 0
     assert not any(key.startswith(("perf/val_", "val/")) for key in metrics)
+
+
+def test_validation_config() -> None:
+    config = train_config("validation.dino_mmd.metric=polynomial_mmd", "train.monitor=val/dino_mmd")
+    comparison = config.validation_comparisons["dino_mmd"]
+    assert comparison.candidates == ["generated"]
+    assert comparison.metrics == {"dino": ["polynomial_mmd"]}
+    assert config.test["realism"].metrics == {"dino": ["gaussian_mmd", "polynomial_mmd"]}
+
+    with pytest.raises(ValueError, match="Unknown metric"):
+        train_config("validation.dino_mmd.metric=unknown")
+    with pytest.raises(ValueError, match="val/loss"):
+        replace(config, validation={"loss/cycle": config.validation["dino_mmd"]})
+
+
+def test_preview_schedule_and_shared_translations(tmp_path: Path) -> None:
+    config = training_fixture(tmp_path)
+    config.train.max_epochs = 4
+    config.preview.every_n_epochs = 3
+    config.preview.num_samples = 1
+    config.test = {}
+    config.evaluation.device = "cpu"
+    for sample in config.evaluation.image_sets.sampled.values():
+        sample.num_samples = 2
+
+    tracker = Mock(spec=ExperimentTracker, run_id="previews")
+    encoder = torch.nn.Sequential(torch.nn.AdaptiveAvgPool2d(2), torch.nn.Flatten())
+    with (
+        patch("timm.create_model", return_value=encoder),
+        patch.object(
+            TranslationRunner, "translate", autospec=True, side_effect=TranslationRunner.translate
+        ) as translate,
+    ):
+        run_training(config, tracker=tracker, output_dir=tmp_path)
+
+    logged = tracker.log_image.call_args_list
+    assert [call.kwargs for call in logged] == [
+        {"name": f"preview/{direction}", "step": step}
+        for step in (0, 2, 3)
+        for direction in ("forward", "reverse")
+    ]
+    # Each epoch translates two samples for MMD. Only the three missing rows need a preview pass.
+    assert [len(call.args[1]) for call in translate.call_args_list] == [
+        2,
+        1,
+        1,
+        1,
+        2,
+        2,
+        1,
+        1,
+        1,
+        2,
+        1,
+        1,
+        1,
+    ]
+    first, last = (np.asarray(logged[index].args[0]) for index in (0, -2))
+    assert first.shape == (296, 100, 3)
+    np.testing.assert_array_equal(first[:98], last[:98])
+
+
+def test_invalid_preview_config() -> None:
+    with pytest.raises(ValueError, match="Unknown image set"):
+        train_config("preview.grids.forward=[missing]")
+    with pytest.raises(ValueError, match="positive"):
+        train_config("preview.every_n_epochs=0")

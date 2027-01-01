@@ -70,6 +70,25 @@ class TwoSampleEvaluationConfig:
 
 
 @dataclass
+class TwoSampleValidationConfig:
+    """Define one named score for the tracker and checkpoint monitor."""
+
+    type: Literal["two_sample"] = MISSING
+    reference: str = MISSING
+    candidate: str = MISSING
+    extractor: str = MISSING
+    metric: str = MISSING
+
+    def to_evaluation(self) -> TwoSampleEvaluationConfig:
+        return TwoSampleEvaluationConfig(
+            type=self.type,
+            reference=self.reference,
+            candidates=[self.candidate],
+            metrics={self.extractor: [self.metric]},
+        )
+
+
+@dataclass
 class EvaluationConfig:
     seed: int = MISSING
     device: str = MISSING

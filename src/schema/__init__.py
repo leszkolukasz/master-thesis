@@ -23,6 +23,7 @@ from src.schema.evaluation import (
     MMDConfig,
     PolynomialKernelConfig,
     TwoSampleEvaluationConfig,
+    TwoSampleValidationConfig,
 )
 from src.schema.tracker import (
     MLFlowTrackerConfig,
@@ -32,6 +33,7 @@ from src.schema.tracker import (
 )
 from src.schema.training import (
     InitializationConfig,
+    PreviewConfig,
     TaskConfig,
     TrainingConfig,
     UVCGANTrainTaskConfig,
@@ -120,7 +122,8 @@ class EvaluateConfig(ExperimentConfig):
 
 @dataclass
 class TrainConfig(ExperimentConfig):
-    validation: dict[str, TwoSampleEvaluationConfig] = MISSING
+    preview: PreviewConfig = MISSING
+    validation: dict[str, TwoSampleValidationConfig] = MISSING
     test: dict[str, TwoSampleEvaluationConfig] = MISSING
     model: ModelConfig = MISSING
     task: TaskConfig = MISSING
@@ -129,11 +132,28 @@ class TrainConfig(ExperimentConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        for phase in (self.validation, self.test):
-            self.evaluation.validate_comparisons(phase)
+        graph = self.evaluation.image_sets
+        for grid, rows in self.preview.grids.items():
+            if not grid.strip() or not rows:
+                raise ValueError("Expected a named preview grid with at least one row")
+            for row in rows:
+                if row not in graph.sampled and row not in graph.derived:
+                    raise ValueError(f"Unknown image set {row} in preview grid {grid}")
+
+        for name in self.validation:
+            if not name.strip() or name == "loss" or name.startswith("loss/"):
+                raise ValueError(f"Expected a validation name outside val/loss, got {name!r}")
+
+        self.evaluation.validate_comparisons(self.validation_comparisons)
+        self.evaluation.validate_comparisons(self.test)
 
         if self.initialization and self.train.resume_from is not None:
             raise ValueError("Cannot combine initialization and resume_from")
+
+    @property
+    def validation_comparisons(self) -> dict[str, TwoSampleEvaluationConfig]:
+        """Keep the YAML names when preparing comparisons for the shared evaluator."""
+        return {name: spec.to_evaluation() for name, spec in self.validation.items()}
 
 
 def register_configs() -> None:

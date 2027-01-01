@@ -22,3 +22,27 @@ train:
   limit_val_batches: 8
   monitor: val/loss/cycle
   mode: min
+
+preview:
+  grids:
+    forward: [synthetic, generated, reconstructed]
+    reverse: [real, generated_reverse, reconstructed_reverse]
+
+evaluation:
+  image_sets:
+    derived:
+      reconstructed:
+        source: generated
+        transforms:
+          - type: translate
+            direction: reverse
+      generated_reverse:
+        source: real
+        transforms:
+          - type: translate
+            direction: reverse
+      reconstructed_reverse:
+        source: generated_reverse
+        transforms:
+          - type: translate
+            direction: forward

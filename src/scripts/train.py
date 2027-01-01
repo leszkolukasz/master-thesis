@@ -21,9 +21,10 @@ from src.tracking.metadata import configure_tracker_group, log_run_metadata
 from src.tracking.protocol import ExperimentTracker, RunStatus
 from src.training.callbacks import (
     BatchProgress,
+    EpochMetricsLogger,
     OptimizationMetrics,
     PerformanceMetrics,
-    TrainingRun,
+    TrainingState,
     ValidationMetrics,
 )
 from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor
@@ -50,7 +51,7 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
     with log_step("Loading PLB splits"):
         data = UnpairedDataModule(config)
 
-    digest = log_run_metadata(config, tracker=tracker)
+    manifest_digest = log_run_metadata(config, tracker=tracker)
 
     with seeded(derive_seed(config.train.seed, "model")):
         model = typed_instantiate[nn.Module](config.model)
@@ -81,12 +82,13 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
             BatchProgress(progress),
             OptimizationMetrics(),
             PerformanceMetrics(),
-            TrainingRun(config=config, tracker=tracker, manifest_digest=digest),
+            EpochMetricsLogger(tracker=tracker, best_checkpoint=best_chkpt_callback),
+            TrainingState(config=config, run_id=tracker.run_id, manifest_digest=manifest_digest),
             best_chkpt_callback,
             latest_chkpt_callback,
         ]
-        if config.validation:
-            callbacks.append(ValidationMetrics(config))
+        if config.validation or (config.preview.grids and tracker.run_id is not None):
+            callbacks.append(ValidationMetrics(config=config, tracker=tracker))
 
         trainer = Trainer(
             accelerator=config.train.accelerator,

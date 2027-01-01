@@ -26,6 +26,23 @@ type Precision = Literal[
 
 
 @dataclass
+class PreviewConfig:
+    """Each grid lists image sets in row order. Empty grids disable previews."""
+
+    every_n_epochs: int = MISSING
+    num_samples: int = MISSING
+    grids: dict[str, list[str]] = MISSING
+
+    def __post_init__(self) -> None:
+        if self.every_n_epochs < 1 or self.num_samples < 1:
+            raise ValueError("Preview interval and sample count must be positive")
+
+    def scheduled(self, epoch: int, max_epochs: int) -> bool:
+        """Use one-based epoch numbers for the schedule."""
+        return bool(self.grids) and (epoch in (1, max_epochs) or epoch % self.every_n_epochs == 0)
+
+
+@dataclass
 class TrainingConfig:
     seed: int = MISSING
     max_epochs: int = MISSING

@@ -23,8 +23,8 @@ class ExperimentTracker(Protocol):
         """Record the run's configuration, typically once before training starts."""
         ...
 
-    def log_image(self, image: Image.Image, *, name: str) -> None:
-        """Record an in-memory preview without writing a local export."""
+    def log_image(self, image: Image.Image, *, name: str, step: int | None = None) -> None:
+        """Record a standalone image or a preview at the given zero-based epoch."""
         ...
 
     def log_artifact(self, path: str) -> None:
