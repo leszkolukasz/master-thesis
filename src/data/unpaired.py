@@ -21,6 +21,15 @@ from src.schema import TrainConfig
 from src.schema.data import Split
 
 
+def _seed_numpy(seed: int) -> None:
+    np.random.seed(seed % 2**32)
+
+
+def _seed_worker(worker_id: int) -> None:
+    del worker_id  # DataLoader already derives a distinct torch seed per worker.
+    _seed_numpy(torch.initial_seed())
+
+
 class UnpairedBatch(NamedTuple):
     """Independent grayscale batches in [0, 1]. Matching indices imply no correspondence."""
 
@@ -90,32 +99,32 @@ class UnpairedDataModule(LightningDataModule):
             ),
         )
 
-        settings = config.train
-        batches = settings.batches_per_epoch if training else settings.validation_batches
-        n_images = batches * settings.batch_size
-        if not training and n_images > min(len(synthetic), len(experimental)):
-            raise ValueError("Validation budget exceeds the available distinct images")
-
+        n_images = min(len(synthetic), len(experimental))
         dataset = UnpairedImages(
             synthetic=synthetic, experimental=experimental, n_images=n_images, seed=seed
         )
         return DataLoader(
             dataset,
-            batch_size=settings.batch_size,
-            num_workers=settings.num_workers,
+            batch_size=config.train.batch_size,
+            num_workers=config.train.num_workers,
             generator=torch.Generator().manual_seed(seed),
+            worker_init_fn=_seed_worker,
         )
+
+    def _epoch_seed(self, epoch: int) -> int:
+        return self.config.seed + epoch
 
     def train_dataloader(self) -> DataLoader:
         if self.trainer is None:
             raise RuntimeError("Training requires an attached Trainer")
 
-        seed = self.config.seed + self.trainer.current_epoch
-        if self.config.train.num_workers == 0:
-            # PLB crop transforms draw from NumPy in the main process on resume.
-            np.random.seed(seed)
+        seed: int = self._epoch_seed(self.trainer.current_epoch)
+        # PLB crop transforms use the global NumPy RNG. With no workers they run in this
+        # process; with workers, _seed_worker derives their seed from the DataLoader seed.
+        # TODO: jakoś lepiej, trzeba ujdenolicić system RNG aby mieć pewność że w pełni go kontrolujemy
+        _seed_numpy(seed)
 
         return self._loader(training=True, seed=seed)
 
     def val_dataloader(self) -> DataLoader:
-        return self._loader(training=False, seed=self.config.seed)
+        return self._loader(training=False, seed=self._epoch_seed(0))

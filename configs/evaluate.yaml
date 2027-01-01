@@ -1,14 +1,12 @@
 defaults:
   - /evaluate_template@_here_
   - base
-  - tracker: mlflow
   - base_evaluation
+  - tracker: mlflow
   - _self_
-  - preset: calibration
 
 tags:
   - dataset:${hydra:runtime.choices.dataset}
-  - evaluation:${hydra:runtime.choices.preset}
   - tracker:${hydra:runtime.choices.tracker}
 
 split: validation
@@ -18,12 +16,23 @@ comparisons:
   realism:
     type: two_sample
     reference: real_reference
+    candidates: [real, real_noisy, real_blurred, synthetic, synthetic_microscopic]
     metrics:
       dino: [gaussian_mmd, polynomial_mmd]
 
 evaluation:
   image_sets:
     derived:
+      real_noisy:
+        source: real
+        transforms:
+          - type: gaussian_noise
+            sigma: 0.05
+      real_blurred:
+        source: real
+        transforms:
+          - type: gaussian_blur
+            sigma_px: 2.0
       synthetic_microscopic:
         source: synthetic
         transforms:
@@ -34,3 +43,18 @@ evaluation:
         transforms:
           - type: multiply
             other: backgrounds
+      synthetic_noisy:
+        source: synthetic
+        transforms:
+          - type: gaussian_noise
+            sigma: 0.05
+      synthetic_background_microscopic:
+        source: synthetic_background
+        transforms:
+          - type: microscopic_noise
+            strength: 0.5
+      generated:
+        source: synthetic
+        transforms:
+          - type: translate
+            direction: forward

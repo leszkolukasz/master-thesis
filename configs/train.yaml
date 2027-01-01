@@ -1,10 +1,10 @@
 defaults:
   - /train_template@_here_
   - base
-  - tracker: mlflow
   - base_evaluation
+  - tracker: mlflow
   - _self_
-  - task: uvcgan
+  - task: uvcgan_train # must be last to override training config
 
 tags:
   - dataset:${hydra:runtime.choices.dataset}
@@ -16,11 +16,15 @@ initialization: {}
 
 train:
   accelerator: auto
+  precision: 32-true
+  deterministic: false
   max_epochs: 10
   batch_size: 8
+  accumulate_grad_batches: 1
   num_workers: 0
-  batches_per_epoch: 100
-  validation_batches: 8
+  limit_train_batches: 1.0
+  limit_val_batches: 1.0
+  fast_dev_run: false
   monitor: validation/cycle
   resume_from: null
 

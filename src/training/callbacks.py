@@ -9,7 +9,7 @@ from lightning.pytorch.utilities.types import STEP_OUTPUT
 from loguru import logger
 from rich.progress import Progress
 
-from src.evaluation.pipeline import ModelEvaluation, prepare_evaluation
+from src.evaluation.pipeline import ModelEvaluator, prepare_evaluation
 from src.evaluation.runner import TranslationRunner
 from src.nn.translation import TranslationModel
 from src.schema import TrainConfig
@@ -92,7 +92,7 @@ class ValidationMetrics(Callback):
 
     def __init__(self, config: TrainConfig) -> None:
         self.config = config
-        self.evaluation: ModelEvaluation | None = None
+        self.evaluation: ModelEvaluator | None = None
 
     def on_validation_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         if trainer.sanity_checking:
@@ -115,8 +115,12 @@ class ValidationMetrics(Callback):
                 batch_size=self.config.evaluation.batch_size,
                 device=str(pl_module.device),
             )
+
+            # TODO: coś lepszego
             for score in self.evaluation.evaluate(runner).results:
                 key = "/".join(
                     ("validation", score.evaluation, score.candidate, score.extractor, score.metric)
                 )
+
+                # TODO: wgl gdzie to bedzie zalogowane?
                 pl_module.log(key, score.value, logger=False)

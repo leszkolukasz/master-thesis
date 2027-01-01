@@ -22,7 +22,7 @@ from tests.test_evaluate import evaluate_config
 
 @pytest.fixture
 def calibration() -> ImageSetsConfig:
-    return evaluate_config("preset=calibration").evaluation.image_sets
+    return evaluate_config().evaluation.image_sets
 
 
 def test_tem_group_sampling() -> None:

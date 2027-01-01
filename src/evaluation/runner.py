@@ -8,6 +8,7 @@ from torch import Tensor
 
 from src.nn.translation import TranslationModel
 from src.schema.translators import Direction
+from src.training.checkpoints import load_translation_model
 from src.utils.typecheck import runtime_check
 
 
@@ -25,8 +26,6 @@ class TranslationRunner:
     @classmethod
     def from_checkpoint(cls, path: Path, *, batch_size: int, device: str) -> "TranslationRunner":
         """Load the inference model without constructing the training task."""
-        from src.training.checkpoints import load_translation_model
-
         model = load_translation_model(path)
 
         return cls(model=model, batch_size=batch_size, device=device)
@@ -39,10 +38,10 @@ class TranslationRunner:
     def translate(
         self, images: Float32[Tensor, "n 1 h w"], *, direction: Direction, seed: int
     ) -> Float32[Tensor, "n 1 h w"]:
-        """Use one random stream per call so separate batches never restart the same draw."""
         if direction not in self.directions:
             raise ValueError(f"Translator does not support {direction}")
 
+        # Use one random stream per call so separate batches never restart the same draw.
         rng = torch.Generator(device=self.device).manual_seed(seed)
         batches: list[Tensor] = []
         with torch.inference_mode():

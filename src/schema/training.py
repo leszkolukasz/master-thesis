@@ -2,8 +2,27 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from omegaconf import MISSING
+
+type Precision = Literal[
+    16,
+    32,
+    64,
+    "16",
+    "32",
+    "64",
+    "bf16",
+    "16-true",
+    "16-mixed",
+    "bf16-true",
+    "bf16-mixed",
+    "32-true",
+    "64-true",
+    "transformer-engine",
+    "transformer-engine-float16",
+]
 
 
 @dataclass
@@ -12,18 +31,34 @@ class TrainingConfig:
     accelerator: str = MISSING
     batch_size: int = MISSING
     num_workers: int = MISSING
-    batches_per_epoch: int = MISSING
-    validation_batches: int = MISSING
+    precision: Precision = MISSING
+    deterministic: bool | Literal["warn"] = MISSING
+    limit_train_batches: int | float = MISSING
+    limit_val_batches: int | float = MISSING
+    fast_dev_run: bool | int = MISSING
+    accumulate_grad_batches: int = MISSING
     monitor: str = MISSING
     resume_from: Path | None = None
 
     def __post_init__(self) -> None:
         if (
-            min(self.max_epochs, self.batch_size, self.batches_per_epoch, self.validation_batches)
-            < 1
+            min(self.max_epochs, self.batch_size) < 1
             or self.num_workers < 0
+            or self.accumulate_grad_batches < 1
         ):
             raise ValueError("Invalid training budget or worker count")
+
+        for name in ("limit_train_batches", "limit_val_batches"):
+            limit = getattr(self, name)
+            if isinstance(limit, float):
+                if not 0 <= limit <= 1:
+                    raise ValueError(f"{name} must be in [0, 1] as a fraction")
+            elif limit < 0:
+                raise ValueError(f"{name} must be a nonnegative batch count")
+
+        if isinstance(self.fast_dev_run, int) and not isinstance(self.fast_dev_run, bool):
+            if self.fast_dev_run < 1:
+                raise ValueError("fast_dev_run must be a boolean or a positive batch count")
 
 
 @dataclass
@@ -46,8 +81,8 @@ class AdamConfig:
 
 
 @dataclass
-class UVCGANTaskConfig(TaskConfig):
-    _target_: str = "src.tasks.uvcgan.UVCGANTask"
+class UVCGANTrainTaskConfig(TaskConfig):
+    _target_: str = "src.tasks.uvcgan_train.UVCGANTrainTask"
     generator_optimizer: AdamConfig = MISSING
     discriminator_optimizer: AdamConfig = MISSING
     cycle_weight: float = MISSING

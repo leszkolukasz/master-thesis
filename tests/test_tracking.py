@@ -47,3 +47,41 @@ def test_mlflow_tracker_tags_the_group_and_description(monkeypatch: pytest.Monke
         "sweep_group": "my_group",
         "sweep_description": "my description",
     }
+
+
+def test_multirun_group_uses_hydra_sweep_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from hydra.types import RunMode
+
+    from src.utils.hydra import multirun_group
+
+    hydra = SimpleNamespace(
+        mode=RunMode.MULTIRUN,
+        sweep=SimpleNamespace(dir=Path("/sweeps/2027-01-01/12-00-00")),
+    )
+    monkeypatch.setattr("src.utils.hydra.HydraConfig.get", lambda: hydra)
+    assert multirun_group() == "2027-01-01_12-00-00"
+
+    hydra.mode = RunMode.RUN
+    assert multirun_group() is None
+
+
+def test_tracker_group_prefers_explicit_group_and_resume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.schema.tracker import TrackerConfig
+    from src.tracking.metadata import configure_tracker_group
+
+    monkeypatch.setattr("src.tracking.metadata.multirun_group", lambda: "sweep")
+    explicit = TrackerConfig(_target_="x", run_name="r", group="mine")
+    resumed = TrackerConfig(_target_="x", run_name="r", resume_id="run-1")
+    fresh = TrackerConfig(_target_="x", run_name="r")
+
+    for tracker in (explicit, resumed, fresh):
+        configure_tracker_group(tracker)
+
+    assert explicit.group == "mine"
+    assert resumed.group is None
+    assert fresh.group == "sweep"

@@ -12,6 +12,7 @@ from src.data.datasets.experimental import (
 )
 from src.data.datasets.synthetic import SyntheticDataset
 from src.data.manifests import load_experimental_splits, save_manifest
+from src.integrations.plb.transforms import evaluation_transform
 from src.schema import PrepareConfig, register_configs
 from src.utils import setup_logging
 from src.utils.hydra import typed_config
@@ -23,8 +24,6 @@ register_configs()
 
 @hydra.main(config_path="../../configs", config_name="prepare")
 def main(cfg: DictConfig) -> None:
-    from src.integrations.plb.transforms import evaluation_transform
-
     config = typed_config(cfg, PrepareConfig)
 
     setup_logging()

@@ -1,5 +1,43 @@
 # Thesis: Unpaired Image-to-Image Translation for Parameter Estimation in Plastid Crystalline Structures
 
+## Short description
+
+The goal of the PLB project is to learn a regressor that predicts some underlying parameters of object depicted on image.
+In our case those are images done using transmission electron microscopy (TEM) of prolamellar body (PLB).
+
+We consider the following scenario:
+- we have lots of true data without true labels;
+- we have a few true data samples (< 20) with manually determined "true" labels;
+- we can create unlimited synthetic samples for which we know true labels.
+
+The problem is that those synthetic samples do not look like real sample. Thus the goal
+is to apply unpaired image-to-image translation between the true data and synthetic data domains.
+
+Then we can (synth-to-real):
+
+1) Generate synthetic samples for which we know true labels.
+2) Translate them to real domain.
+3) Learn regressor on such dataset.
+
+There also exists alternative flow (real-to-synth):
+
+1) Learn regressor on synthetic images.
+2) Given real image as input to regressor:
+    a) translate it to synthetic domain;
+    b) run regressor on it.
+
+The PLB project already tested this approach using CycleGAN and obtained good results.
+
+My goal is to extend this approach by using more modern generative models such as: diffusion, normalizing flows,
+flow matching, Schrodinger bridges.
+
+To be more precise, the scope of my master's thesis does not include the regressor training itself, its inclusion
+is optional and up to me. My goal is to find a way to translate synthetic to real images to produce the most
+"realistic" images. The choice of this measure of realism is also to be part of my thesis though PLB project
+already proposes some FID/KID-like measures as a starting point.
+
+## Formal description
+
 This thesis focuses on unpaired image-to-image translation for solving inverse problems under synthetic-to-real domain shift.
 
 In collaboration with the Plastid Nanomorphology Group from the Faculty of Biology and the Biological and Chemical Research Centre (CNBCh) at the University of Warsaw, we identified a key dataset of transmission electron microscopy (TEM) images of plant plastids concerning diamond-type crystalline structures within plastid prolamellar bodies.

@@ -1,5 +1,8 @@
+from pathlib import Path
 from typing import Any
 
+from hydra.core.hydra_config import HydraConfig
+from hydra.types import RunMode
 from hydra.utils import instantiate as hydra_instantiate
 from omegaconf import DictConfig, OmegaConf
 
@@ -28,3 +31,13 @@ def typed_config[T](cfg: DictConfig, expected_type: type[T]) -> T:
         raise TypeError(f"Expected {expected_type.__name__}")
 
     return config
+
+
+def multirun_group() -> str | None:
+    """Return a shared tracker group name for every job in one Hydra multirun."""
+    config = HydraConfig.get()
+    if config.mode is not RunMode.MULTIRUN:
+        return None
+
+    sweep_dir = Path(str(config.sweep.dir))
+    return f"{sweep_dir.parent.name}_{sweep_dir.name}"

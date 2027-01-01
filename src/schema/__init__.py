@@ -30,7 +30,12 @@ from src.schema.tracker import (
     TrackerConfig,
     WandbTrackerConfig,
 )
-from src.schema.training import InitializationConfig, TaskConfig, TrainingConfig, UVCGANTaskConfig
+from src.schema.training import (
+    InitializationConfig,
+    TaskConfig,
+    TrainingConfig,
+    UVCGANTrainTaskConfig,
+)
 from src.schema.translators import CheckpointConfig, ModelConfig, UVCGANConfig
 
 
@@ -140,7 +145,7 @@ def register_configs() -> None:
     store.store(name="train_template", node=TrainConfig, replace=True)
     store.store(name="evaluate_template", node=EvaluateConfig, replace=True)
 
-    store.store(group="schema/task", name="uvcgan", node=UVCGANTaskConfig, replace=True)
+    store.store(group="schema/task", name="uvcgan_train", node=UVCGANTrainTaskConfig, replace=True)
     store.store(group="schema/tracker", name="mlflow", node=MLFlowTrackerConfig, replace=True)
     store.store(group="schema/tracker", name="wandb", node=WandbTrackerConfig, replace=True)
     store.store(group="schema/tracker", name="none", node=NullTrackerConfig, replace=True)

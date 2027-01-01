@@ -43,7 +43,6 @@ def test_tracker_inherits_evaluation_tags(tracker: str) -> None:
         == config.tags
         == [
             "dataset:plb_dev",
-            "evaluation:calibration",
             f"tracker:{tracker}",
         ]
     )
@@ -51,7 +50,6 @@ def test_tracker_inherits_evaluation_tags(tracker: str) -> None:
 
 def test_calibration(tmp_path: Path) -> None:
     config = evaluate_config(
-        "preset=calibration",
         f"storage.manifests={tmp_path}",
         "evaluation.device=cpu",
         "evaluation.batch_size=2",
@@ -119,11 +117,29 @@ def test_calibration(tmp_path: Path) -> None:
     assert {score.candidate for score in scores} == set(spec.candidates)
 
 
+def test_run_metadata_logs_shared_provenance(tmp_path: Path) -> None:
+    from src.tracking.metadata import log_run_metadata
+    from src.utils.files import file_sha256
+
+    config = evaluate_config(f"storage.manifests={tmp_path}")
+    manifest = tmp_path / config.manifest_name
+    manifest.mkdir()
+    (manifest / "metadata.json").write_text("{}")
+    tracker = Mock(spec=ExperimentTracker)
+
+    digest = log_run_metadata(config, tracker=tracker)
+
+    assert digest == file_sha256(manifest / "metadata.json")
+    params = tracker.log_hyperparams.call_args.args[0]
+    assert {key: params[key] for key in asdict(config)} == asdict(config)
+    assert params["manifest/sha256"] == digest
+    assert {"git/commit", "git/dirty", "plb/commit", "plb/dirty"} <= params.keys()
+
+
 @pytest.mark.parametrize(
     "override",
     [
         "split=train",
-        "preset=typo",
         "evaluation.metrics.gaussian_mmd.kernel.degree=3",
         "evaluation.extractors.dino.image_size=bad",
         "comparisons.realism.type=single",
@@ -183,17 +199,20 @@ def test_wandb_records_evaluation_images() -> None:
 
 
 @pytest.mark.parametrize(
-    ("preset", "backgrounds", "translates"),
+    ("candidates", "backgrounds", "translates"),
     [
-        ("calibration", False, False),
-        ("backgrounds", True, False),
-        ("checkpoint", False, True),
+        (None, False, False),
+        ("[real,synthetic,synthetic_background]", True, False),
+        ("[real,synthetic,generated]", False, True),
     ],
 )
-def test_standalone_inputs(preset: str, backgrounds: bool, translates: bool) -> None:
-    overrides = ["checkpoint.run_id=run-1"] if preset == "checkpoint" else []
-    config = evaluate_config(f"preset={preset}", *overrides)
-    assert f"evaluation:{preset}" in config.tags
+def test_standalone_inputs(
+    candidates: str | None, backgrounds: bool, translates: bool
+) -> None:
+    overrides = [] if candidates is None else [f"comparisons.realism.candidates={candidates}"]
+    if translates:
+        overrides.append("checkpoint.run_id=run-1")
+    config = evaluate_config(*overrides)
     assert ("backgrounds" in config.evaluation.image_sets.sampled) is backgrounds
     assert config.evaluation.image_sets.uses_translation is translates
     if backgrounds:
@@ -201,15 +220,24 @@ def test_standalone_inputs(preset: str, backgrounds: bool, translates: bool) -> 
         assert "synthetic" in config.evaluation.image_sets.sampled
 
 
-@pytest.mark.parametrize("overrides", [[], ["checkpoint.path=a.ckpt", "checkpoint.run_id=b"]])
-def test_checkpoint_preset_requires_one_source(overrides: list[str]) -> None:
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        [],
+        ["checkpoint.path=a.ckpt", "checkpoint.run_id=b"],
+    ],
+)
+def test_checkpoint_translation_requires_one_source(overrides: list[str]) -> None:
     with pytest.raises(ValueError, match="checkpoint.path or checkpoint.run_id"):
-        evaluate_config("preset=checkpoint", *overrides)
+        evaluate_config(
+            "comparisons.realism.candidates=[real,synthetic,generated]",
+            *overrides,
+        )
 
 
 def test_common_sample_budget_allows_individual_overrides() -> None:
     config = evaluate_config(
-        "preset=backgrounds",
+        "comparisons.realism.candidates=[real,synthetic,synthetic_background]",
         "evaluation.num_samples=8",
         "evaluation.image_sets.sampled.synthetic.num_samples=16",
     )

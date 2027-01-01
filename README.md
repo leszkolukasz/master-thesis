@@ -1,39 +1,8 @@
 # Unpaired Image-to-Image Translation for Parameter Estimation in Plastid Crystalline Structures
 
-This is the repo for my master's thesis which will extend an ongoing research project at University of Warsaw (PLB Project).
-The goal of the project is to learn a regressor that predicts some underlying parameters of object depicted on image.
-In our case those are images done using transmission electron microscopy (TEM) of prolamellar body (PLB).
+This is the repo for my master's thesis which extends an ongoing research project at University of Warsaw (PLB Project). In short, the goal is to evaluate different generative models for unpaired image-to-image translation problem between synthetic images and transmission electron microscopy (TEM) images of prolamellar body (PLB).
+See `PRODUCT.md` for more details.
 
-We consider the following scenario:
-- we have lots of true data without true labels;
-- we have a few true data samples (< 20) with manually determined "true" labels;
-- we can create unlimited synthetic samples for which we know true labels.
-
-The problem is that those synthetic samples do not look like real sample. Thus the goal
-is to apply unpaired image-to-image translation between the true data and synthetic data domains.
-
-Then we can (synth-to-real):
-
-1) Generate synthetic samples for which we know true labels.
-2) Translate them to real domain.
-3) Learn regressor on such dataset.
-
-There also exists alternative flow (real-to-synth):
-
-1) Learn regressor on synthetic images.
-2) Given real image as input to regressor:
-    a) translate it to synthetic domain;
-    b) run regressor on it.
-
-The PLB project already tested this approach using CycleGAN and obtained good results.
-
-My goal is to extend this approach by using more modern generative models such as: diffusion, normalizing flows,
-flow matching, Schrodinger bridges.
-
-To be more precise, the scope of my master's thesis does not include the regressor training itself, its inclusion
-is optional and up to me. My goal is to find a way to translate synthetic to real images to produce the most
-"realistic" images. The choice of this measure of realism is also to be part of my thesis though PLB project
-already proposes some FID/KID-like measures as a starting point.
 
 ## Setup
 
@@ -44,37 +13,115 @@ uv sync --locked
 just install-hooks
 ```
 
-To work with the upstream code, initialize the pinned submodules.
+To work with the upstream code (official PLB project code), initialize the pinned submodules.
 
 ```bash
 git submodule update --init --recursive
 ```
 
-## Development data
+## Data
 
-`just download` requires rsync and an authenticated SSH alias named `icm`. The default
-subset occupies about 3.2 GB. Run the same command to resume a transfer.
+Download the ICM data subset. As it lacks synthetic test dataset, generate it locally.
+Then build the frozen manifest to guarantee reproducibility.
+
+`just download` requires `rsync` and an authenticated SSH alias named `icm`.
 
 ```bash
 just download
-just prepare --cfg job
+just generate_spire
 just prepare
 ```
 
-Preparation verifies the files listed in `data/raw/plb/download_manifest.json` against their SHA-256
-checksums. Use `just prepare verify_checksums=false` for a faster existence check.
-For a smaller synthetic subset, use a separate directory.
+Preparation verifies the download checksums and writes the manifest (by default) under
+`data/manifests/`. For a smaller local synthetic subset:
 
 ```bash
 just download --output data/small --train 512 --validation 256
+just generate_spire dataset.root=data/small
 just prepare dataset.root=data/small
 ```
 
-## Project layout
+## Configuration
 
-- [Architecture](docs/ARCHITECTURE.md) describes the planned training and evaluation workflow.
-- [PLB guide](docs/PLB-GUIDE.md) walks through the research team's code.
-- `external/PLB/` contains the reference implementation.
-- `external/SPIRE/` contains the simulator, treated as a black box.
-- `src/scripts/` contains all CLI entry points. Experiment scripts use typed Hydra schemas in `src/schema/`.
-- `configs/` holds shared groups and one root YAML file per script.
+Experiments are configured with Hydra YAML files in `configs/`. Shared defaults live in
+`base.yaml` and `base_evaluation.yaml`. Each script has its own root config, and the
+configuration is validated against typed schemas in `src/schema/` before models are loaded.
+See [Architecture](docs/ARCHITECTURE.md) for details.
+
+Main config groups:
+
+| Group | Options |
+| --- | --- |
+| `task` | `uvcgan_train` |
+| `model` | `uvcgan` |
+| `dataset` | `plb_dev` (default local subset), `plb` (full data) |
+| `extractors` | `dinov2`, `cem` |
+| `metrics` | `gaussian_mmd`, `polynomial_mmd` |
+| `tracker` | `mlflow` (default), `wandb`, `none` |
+
+Task group is most important for training as it defines a full training (or pretraining) loop.
+
+## Running
+
+### Single run
+
+Any config value can be overridden from the command line. Use `tracker=none` for a quiet
+local run without an experiment tracker.
+
+```bash
+just train
+just train tracker=none train.max_epochs=2
+just train tracker=wandb train.precision=16-mixed
+just evaluate tracker=none
+```
+
+### Hydra multirun
+
+Comma-separated values launch a grid of independent runs:
+
+```bash
+just train --multirun \
+  task=uvcgan_train seed=42,43,44 \
+  train.max_epochs=10 \
+  tracker.group=uvcgan_seeds \
+  tracker.group_description="Compare UVCGAN training seeds"
+```
+
+Pass `tracker.group` to set a clear group name; resuming a run keeps its existing group.
+
+### Evaluation
+
+Evaluation is a customizable comparision pipeline. It can:
+
+- compare two datasets using various metrics such as: $\text{MMD}^2$
+
+```bash
+just evaluate
+just evaluate checkpoint.run_id=RUN_ID
+just evaluate checkpoint.path=checkpoints/RUN_ID/best.ckpt
+```
+
+
+## Outputs
+
+Every run writes to `outputs/<date>/<time>/` (Hydra config, logs and artifacts such as
+`artifacts/results.csv`). Metrics and hyperparameters go to the selected tracker
+(`mlflow` stores runs in `mlflow.db`). Checkpoints are saved as `best.ckpt` and `last.ckpt`
+under `storage.checkpoints/<tracker run id>/`; with `tracker=none` they go to the run's
+`checkpoints/` directory instead.
+
+## Development
+
+```bash
+just format
+just check
+just test
+just ci  # lint, format check, types and tests
+```
+
+Optional PLB parity checks:
+
+```bash
+just test-plb       # offline fixture parity tests
+just test-plb-real  # parity against local real PLB data
+```

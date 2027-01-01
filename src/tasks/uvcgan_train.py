@@ -24,7 +24,7 @@ def patch_loss(scores: Float[Tensor, "batch 1 h w"], *, real: bool) -> Float[Ten
     return F.mse_loss(scores, torch.ones_like(scores) if real else torch.zeros_like(scores))
 
 
-class UVCGANTask(Task[UVCGAN]):
+class UVCGANTrainTask(Task[UVCGAN]):
     """Update both generators and both discriminators once per unpaired batch."""
 
     def __init__(

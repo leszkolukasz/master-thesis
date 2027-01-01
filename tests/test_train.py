@@ -12,14 +12,14 @@ from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 from PIL import Image
 
-from src.evaluation.pipeline import load_checkpoint_runner
+from src.evaluation.pipeline import load_runner_from_checkpoint
 from src.evaluation.runner import TranslationRunner
 from src.nn.uvcgan import UVCGAN
 from src.schema import TrainConfig, register_configs
 from src.schema.training import InitializationConfig
 from src.scripts.train import run_training
 from src.tracking.protocol import ExperimentTracker
-from src.training.checkpoints import checkpoint_directory, initialize_weights
+from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor
 from src.utils.hydra import typed_instantiate
 from tests.data.test_manifests import make_manifest_config, prepare
 from tests.test_evaluate import evaluate_config
@@ -36,8 +36,8 @@ def train_config(*overrides: str) -> TrainConfig:
                 "tags=[]",
                 "train.accelerator=cpu",
                 "train.max_epochs=1",
-                "train.batches_per_epoch=1",
-                "train.validation_batches=1",
+                "train.limit_train_batches=1",
+                "train.limit_val_batches=1",
                 "train.batch_size=2",
                 "task.discriminator_features=4",
                 *overrides,
@@ -52,7 +52,7 @@ def test_task_selects_overridable_model() -> None:
     from src.schema.translators import UVCGANConfig
 
     config = train_config(
-        "task=uvcgan",
+        "task=uvcgan_train",
         "model=uvcgan",
         "train.batch_size=4",
         "evaluation.num_samples=8",
@@ -62,6 +62,37 @@ def test_task_selects_overridable_model() -> None:
     assert config.manifest_directory == config.storage.manifests / "pilot"
     assert config.train.batch_size == 4
     assert {spec.num_samples for spec in config.evaluation.image_sets.sampled.values()} == {8}
+
+
+def test_trainer_options_from_config() -> None:
+    config = train_config(
+        "train.precision=16-mixed",
+        "train.deterministic=warn",
+        "train.limit_train_batches=2",
+        "train.limit_val_batches=0.5",
+        "train.fast_dev_run=3",
+        "train.accumulate_grad_batches=2",
+    )
+    assert config.train.precision == "16-mixed"
+    assert config.train.deterministic == "warn"
+    assert config.train.limit_train_batches == 2
+    assert config.train.limit_val_batches == 0.5
+    assert config.train.fast_dev_run == 3
+    assert config.train.accumulate_grad_batches == 2
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "train.limit_train_batches=1.5",
+        "train.limit_val_batches=-1",
+        "train.fast_dev_run=0",
+        "train.accumulate_grad_batches=0",
+    ],
+)
+def test_invalid_trainer_options(override: str) -> None:
+    with pytest.raises(ValueError):
+        train_config(override)
 
 
 def test_uvcgan_matches_plb_in_both_directions() -> None:
@@ -166,19 +197,19 @@ def test_training_roundtrip(tmp_path: Path) -> None:
         )
 
     evaluation = evaluate_config(
-        "preset=checkpoint",
+        "comparisons.realism.candidates=[real,synthetic,generated]",
         f"checkpoint.path={best}",
         "evaluation.device=cpu",
     )
-    by_path = load_checkpoint_runner(evaluation)
+    by_path = load_runner_from_checkpoint(evaluation)
     assert by_path is not None
     by_run = evaluate_config(
-        "preset=checkpoint",
+        "comparisons.realism.candidates=[real,synthetic,generated]",
         f"storage.checkpoints={config.storage.checkpoints}",
         "checkpoint.run_id=run-1",
         "evaluation.device=cpu",
     )
-    reloaded = load_checkpoint_runner(by_run)
+    reloaded = load_runner_from_checkpoint(by_run)
     assert reloaded is not None
     torch.testing.assert_close(by_path.model.state_dict(), reloaded.model.state_dict())
     images = torch.linspace(0, 1, 2 * 96 * 96).reshape(2, 1, 96, 96)
@@ -188,7 +219,7 @@ def test_training_roundtrip(tmp_path: Path) -> None:
             reloaded.translate(images, direction=direction, seed=1), expected
         )
 
-    initialize_weights(
+    initialize_weights_from_donor(
         original,
         {
             "synthetic_to_tem": InitializationConfig(
@@ -228,13 +259,13 @@ def test_checkpoint_ownership(tmp_path: Path) -> None:
     last.touch()
 
     with pytest.raises(FileExistsError):
-        checkpoint_directory(root, run_id="first", output_dir=tmp_path, resume_from=None)
+        checkpoint_directory(root, run_id="first", hydra_output_dir=tmp_path, resume_from=None)
     with pytest.raises(ValueError, match="second"):
-        checkpoint_directory(root, run_id="second", output_dir=tmp_path, resume_from=last)
+        checkpoint_directory(root, run_id="second", hydra_output_dir=tmp_path, resume_from=last)
     with pytest.raises(ValueError, match="Invalid"):
-        checkpoint_directory(root, run_id="../other", output_dir=tmp_path, resume_from=None)
+        checkpoint_directory(root, run_id="../other", hydra_output_dir=tmp_path, resume_from=None)
     assert (
-        checkpoint_directory(root, run_id=None, output_dir=tmp_path, resume_from=last)
+        checkpoint_directory(root, run_id=None, hydra_output_dir=tmp_path, resume_from=last)
         == last.parent
     )
 
@@ -273,6 +304,9 @@ def test_training_evaluates_live_model_and_best_checkpoint(tmp_path: Path) -> No
 
     params = tracker.log_hyperparams.call_args_list[0].args[0]
     assert {key: params[key] for key in asdict(config)} == asdict(config)
+    assert {"manifest/sha256", "git/commit", "git/dirty", "plb/commit", "plb/dirty"} <= (
+        params.keys()
+    )
     assert encoder.call_count == 2
     # One fixed reference batch and one fresh generated batch per epoch.
     assert encode.call_count == 1 + config.train.max_epochs

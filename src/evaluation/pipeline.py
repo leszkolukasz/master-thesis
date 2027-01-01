@@ -50,7 +50,7 @@ def build_evaluator(
     return Evaluator(metrics=metrics, evaluations=evaluations)
 
 
-def load_checkpoint_runner(config: EvaluateConfig) -> TranslationRunner | None:
+def load_runner_from_checkpoint(config: EvaluateConfig) -> TranslationRunner | None:
     """Load the standalone evaluation checkpoint once for all translated image sets."""
     checkpoint = config.checkpoint
     if checkpoint.path is None and checkpoint.run_id is None:
@@ -96,7 +96,7 @@ class EvaluationOutput:
     image_sets: dict[str, ImageSet]
 
 
-class ModelEvaluation:
+class ModelEvaluator:
     """Cache fixed inputs and recompute derived sets for each model evaluation."""
 
     def __init__(
@@ -118,7 +118,7 @@ class ModelEvaluation:
     def evaluate(self, translator: TranslationRunner | None = None) -> EvaluationOutput:
         """Apply translations once and scope derived features to this call."""
         active = translator if translator is not None else self.translator
-        derived = derive_image_sets(
+        derived = derive_image_sets(  # TODO: czy musimy to budować przy kazdym call?
             self.inputs.image_sets,
             graph=self.graph,
             order=derivation_order(self.graph, translator=active),
@@ -138,7 +138,7 @@ def prepare_evaluation(
     split: Literal["validation", "test"],
     comparisons: dict[str, TwoSampleEvaluationConfig],
     translator: TranslationRunner | None = None,
-) -> ModelEvaluation:
+) -> ModelEvaluator:
     """Sample a manifest partition once for standalone, validation or test evaluation."""
     inputs = sample_image_sets(
         config,
@@ -146,7 +146,7 @@ def prepare_evaluation(
         split=split,
         image_sets=config.evaluation.image_sets,
     )
-    return ModelEvaluation(
+    return ModelEvaluator(
         config=config.evaluation,
         comparisons=comparisons,
         inputs=inputs,

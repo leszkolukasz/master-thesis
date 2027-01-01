@@ -1,6 +1,5 @@
 """Fit a configured Lightning task on the frozen training and validation splits."""
 
-from dataclasses import asdict
 from pathlib import Path
 
 import hydra
@@ -18,12 +17,12 @@ from src.evaluation.reporting import log_results
 from src.evaluation.runner import TranslationRunner
 from src.schema import TrainConfig, register_configs
 from src.tasks import Task
+from src.tracking.metadata import configure_tracker_group, log_run_metadata
 from src.tracking.protocol import ExperimentTracker, RunStatus
 from src.training.callbacks import BatchProgress, TrainingRun, ValidationMetrics
-from src.training.checkpoints import checkpoint_directory, initialize_weights
+from src.training.checkpoints import checkpoint_directory, initialize_weights_from_donor
 from src.utils import configure_runtime_typecheck, log_step, setup_logging
 from src.utils.device import resolve_device
-from src.utils.files import file_sha256
 from src.utils.hydra import typed_config, typed_instantiate
 from src.utils.progress import progress_session
 
@@ -31,39 +30,35 @@ register_configs()
 
 
 def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir: Path) -> None:
-    """Fit a single-device task and keep the latest and best validation checkpoints."""
     seed_everything(config.seed, workers=True)
 
-    train_config = config.train
     chkpt_directory = checkpoint_directory(
         config.storage.checkpoints,
         run_id=tracker.run_id,
-        output_dir=output_dir,
-        resume_from=train_config.resume_from,
+        hydra_output_dir=output_dir,
+        resume_from=config.train.resume_from,
     )
     logger.info("Checkpoint directory {}", chkpt_directory)
 
     with log_step("Loading PLB splits"):
         data = UnpairedDataModule(config)
-        manifest = config.manifest_directory / "metadata.json"
-        digest = file_sha256(manifest)
 
-    params = asdict(config)
-    tracker.log_hyperparams({**params, "manifest/sha256": digest})
+    digest = log_run_metadata(config, tracker=tracker)
 
     model = typed_instantiate[nn.Module](config.model)
-    initialize_weights(model, config.initialization)
+    initialize_weights_from_donor(model, config.initialization)
     task = typed_instantiate[Task](config.task, model=model)
 
-    best = ModelCheckpoint(
+    # TODO: PLB also has validation based constrains.
+    best_chkpt_callback = ModelCheckpoint(
         dirpath=chkpt_directory,
         filename="best",
-        monitor=train_config.monitor,
+        monitor=config.train.monitor,
         mode="min",
         enable_version_counter=False,
     )
 
-    latest = ModelCheckpoint(
+    latest_chkpt_callback = ModelCheckpoint(
         dirpath=chkpt_directory,
         filename="last",
         every_n_epochs=1,
@@ -74,37 +69,42 @@ def run_training(config: TrainConfig, *, tracker: ExperimentTracker, output_dir:
         callbacks: list[Callback] = [
             BatchProgress(progress),
             TrainingRun(config=config, tracker=tracker, manifest_digest=digest),
-            best,
-            latest,
+            best_chkpt_callback,
+            latest_chkpt_callback,
         ]
         if config.validation:
             callbacks.append(ValidationMetrics(config))
 
         trainer = Trainer(
-            accelerator=train_config.accelerator,
+            accelerator=config.train.accelerator,
             devices=1,
-            max_epochs=train_config.max_epochs,
+            max_epochs=config.train.max_epochs,
+            precision=config.train.precision,
+            deterministic=config.train.deterministic,
+            limit_train_batches=config.train.limit_train_batches,
+            limit_val_batches=config.train.limit_val_batches,
+            fast_dev_run=config.train.fast_dev_run,
+            accumulate_grad_batches=config.train.accumulate_grad_batches,
             logger=False,
             enable_progress_bar=False,
             enable_model_summary=True,
             num_sanity_val_steps=0,
-            reload_dataloaders_every_n_epochs=1,
+            reload_dataloaders_every_n_epochs=1,  # Training seed is based on epoch number.
             callbacks=callbacks,
         )
-        trainer.fit(task, datamodule=data, ckpt_path=train_config.resume_from)
+        trainer.fit(task, datamodule=data, ckpt_path=config.train.resume_from)
 
-    if best.best_model_path:
-        logger.info("Best checkpoint {}", best.best_model_path)
-        if tracker.run_id is not None:
-            tracker.log_artifact(best.best_model_path)
+    if best_chkpt_callback.best_model_path:
+        logger.info("Best checkpoint {}", best_chkpt_callback.best_model_path)
+        tracker.log_artifact(best_chkpt_callback.best_model_path)
 
     if config.test:
-        if not best.best_model_path:
+        if not best_chkpt_callback.best_model_path:
             raise RuntimeError("No best checkpoint available for test evaluation")
         with log_step("Evaluating best checkpoint on the test split"):
             evaluation = prepare_evaluation(config, split="test", comparisons=config.test)
             runner = TranslationRunner.from_checkpoint(
-                Path(best.best_model_path),
+                Path(best_chkpt_callback.best_model_path),
                 device=resolve_device(config.evaluation.device),
                 batch_size=config.evaluation.batch_size,
             )
@@ -118,6 +118,8 @@ def main(cfg: DictConfig) -> None:
 
     log_path = setup_logging()
     configure_runtime_typecheck(config.typecheck)
+
+    # Potentially resume training from `run_id` saved in checkpoint.
     if config.train.resume_from:
         saved_run_id = torch.load(config.train.resume_from, map_location="cpu", weights_only=True)[
             "run_id"
@@ -126,6 +128,7 @@ def main(cfg: DictConfig) -> None:
             raise ValueError("Tracker resume_id differs from the checkpoint run ID")
         config.tracker.resume_id = saved_run_id
 
+    configure_tracker_group(config.tracker)
     tracker = typed_instantiate[ExperimentTracker](config.tracker)
     status: RunStatus = "failed"
     try:
